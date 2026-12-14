@@ -72,20 +72,32 @@ async function main(): Promise<void> {
   if (registryOwnerKey) {
     const admin = await sdkFor(registryOwnerKey);
     await admin.watchers.suspendWatcher(watcherId, "example suspension");
-    console.log("suspended:", await admin.read.isWatcherSuspended(watcherId));
     try {
-      await newOwner.projects.createProject(watcherId, "blocked while suspended", 1);
-    } catch (error) {
-      if (
-        error instanceof ContractRevertError &&
-        error.errorName === ContractErrorCode.WatcherIsSuspended
-      ) {
-        console.log(error.description);
-      } else {
-        throw error;
+      console.log("suspended:", await admin.read.isWatcherSuspended(watcherId));
+      let reverted = false;
+      try {
+        await newOwner.projects.createProject(watcherId, "blocked while suspended", 1);
+      } catch (error) {
+        if (
+          error instanceof ContractRevertError &&
+          error.errorName === ContractErrorCode.WatcherIsSuspended
+        ) {
+          reverted = true;
+          console.log(error.description);
+        } else {
+          throw error;
+        }
       }
+      if (!reverted) {
+        throw new Error("createProject unexpectedly succeeded for a suspended watcher");
+      }
+    } finally {
+      // Always lift the suspension, even when something above threw, so the example never leaves
+      // the watcher suspended. (If this call itself fails, unsuspend it by hand: it is the
+      // registry owner's call.)
+      await admin.watchers.unsuspendWatcher(watcherId);
+      console.log("suspended:", await admin.read.isWatcherSuspended(watcherId));
     }
-    await admin.watchers.unsuspendWatcher(watcherId);
   }
 }
 

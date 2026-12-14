@@ -49,22 +49,31 @@ src/
   index.ts                  # Public exports
   EnergySDK.ts              # Main SDK entry point
   EnergyQuery.ts            # Standalone subgraph query client
+  analytics.ts              # Day aggregation and integrity check (pure helpers)
   errors.ts                 # Error classes and ContractErrorCode enum
+  revertData.ts             # decodeRevertData (raw revert data -> ContractRevertError)
+  registryEvents.ts         # decodeRegistryEvent
   networks.ts               # Per-network addresses, RPC URLs, chain IDs
   types.ts                  # Shared TypeScript types
   modules/
     AttestationModule.ts    # attest, overwriteAttestation, attestBatch, etc.
     AttesterModule.ts       # addAttester, removeAttester, etc.
+    EnergyTypeModule.ts     # registerEnergyType, transferEnergyTypeAdmin, etc.
     ProjectModule.ts        # createProject, deregisterProject, etc.
-    WatcherModule.ts        # createWatcher, transferWatcherOwnership
+    WatcherModule.ts        # createWatcher, ownership, suspension
     ReadModule.ts           # All view/read-only contract calls
   abi/
     EnergyRegistry.ts       # ABI for the EnergyRegistry contract
     EnergyAttestationResolver.ts
+examples/                   # Runnable examples, type-checked by `npm run typecheck`
+scripts/
+  check-readme-snippets.mjs # Type-checks every typescript block of README.md
 test/
   modules/                  # Unit tests mirroring src/modules/
+  *.test.ts                 # Cross-cutting tests (registry-v2, analytics, events, errors, ...)
   helpers/
     mocks.ts                # Shared mock factories (createMockContext, getMock, etc.)
+    rpcErrors.ts            # Real ethers errors from a stubbed JSON-RPC transport
 ```
 
 ---
@@ -86,15 +95,16 @@ test/
 
 ## Scripts
 
-| Command                | Description                        |
-| ---------------------- | ---------------------------------- |
-| `npm run build`        | Compile CJS + ESM output with tsup |
-| `npm test`             | Run all tests once                 |
-| `npm run test:watch`   | Run tests in watch mode            |
-| `npm run lint`         | Run ESLint                         |
-| `npm run format`       | Format all files with Prettier     |
-| `npm run format:check` | Check formatting without writing   |
-| `npm run typecheck`    | TypeScript type check (no emit)    |
+| Command                | Description                                                        |
+| ---------------------- | ------------------------------------------------------------------ |
+| `npm run build`        | Compile CJS + ESM output with tsup                                 |
+| `npm test`             | Run all tests once                                                 |
+| `npm run test:watch`   | Run tests in watch mode                                            |
+| `npm run lint`         | Run ESLint                                                         |
+| `npm run format`       | Format all files with Prettier                                     |
+| `npm run format:check` | Check formatting without writing                                   |
+| `npm run typecheck`    | Type check `src`, `examples` and every README code block (no emit) |
+| `npm run check:docs`   | Only the README code-block check                                   |
 
 ---
 
@@ -109,7 +119,7 @@ test/
 
 ### Linting
 
-ESLint 9 with `typescript-eslint` strict rules. Key enforced rules:
+ESLint 10 with `typescript-eslint` strict rules. Key enforced rules:
 
 - `@typescript-eslint/no-explicit-any`
 - `@typescript-eslint/consistent-type-imports`
@@ -130,7 +140,7 @@ Prettier with the project `.prettierrc`. Run `npm run format` before committing.
 - **Coverage expectations:**
   - Every module method needs at least: happy path, correct args passed, `ConfigurationError` for invalid input (where applicable), `ContractRevertError` for on-chain revert decoding.
   - Gas estimation methods follow the same pattern.
-- **Test file location:** `test/modules/<ModuleName>.test.ts` and `test/modules/<ModuleName>-gas.test.ts`.
+- **Test file location:** module tests live in `test/modules/` (named after the module area, for example `watcher.test.ts`, `energy-type.test.ts`, with a `-gas` companion for estimates); cross-cutting behavior (registry v2, analytics, events, errors) lives in `test/*.test.ts`.
 
 ### Adding a test
 
@@ -157,8 +167,8 @@ describe("MyModule", () => {
 ## Submitting a pull request
 
 - **One concern per PR** — bug fix, feature, or refactor. Not all three.
-- **Update the changelog** — add an entry under `## [Unreleased]` in `CHANGELOG.md` describing your change.
-- **Update docs** — if you add or change a public method, update the API Reference table in `README.md`.
+- **Update the changelog** — describe your change under the topmost section of `CHANGELOG.md`; if the latest version is already released, add a `## [Unreleased]` section above it.
+- **Update docs** — if you add or change a public method, update the API Reference table in `README.md`. Every ` ```typescript ` block of the README is type-checked against the source by `npm run check:docs` (part of `npm run typecheck` and CI): keep snippets compiling, and put `<!-- docs:skip -->` on the line before a fence only for pseudo-code. A documented `interface X` whose name is an exported type must match it exactly.
 - **Tests required** — PRs without tests for new behavior will not be merged.
 - The CI must pass (lint + typecheck + tests + build) before review.
 
@@ -180,4 +190,4 @@ Open a [GitHub issue](https://github.com/suno-finance/energy-attestation-sdk-js/
 
 **Do not open a public issue for security vulnerabilities.**
 
-See [SECURITY.md](SECURITY.md) for the responsible disclosure process.
+Report it privately through GitHub (repository **Security** tab, "Report a vulnerability") instead. The repository does not ship a `SECURITY.md` yet.

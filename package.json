@@ -28,7 +28,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc --noEmit && tsc -p examples/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc -p examples/tsconfig.json && node scripts/check-readme-snippets.mjs",
+    "check:docs": "node scripts/check-readme-snippets.mjs",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run build"
   },
   "keywords": [
