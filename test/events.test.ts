@@ -205,18 +205,41 @@ describe("Registry ABI events", () => {
     });
   });
 
-  describe("EnergyRevoked", () => {
+  describe("EnergyRevoked (removed in registry v2)", () => {
+    it("is no longer part of the ABI (it was never emitted)", () => {
+      expect(iface.getEvent("EnergyRevoked")).toBeNull();
+    });
+  });
+
+  describe("WatcherSuspended", () => {
     it("encodes and decodes correctly", () => {
-      const decoded = encodeAndDecode("EnergyRevoked", [
-        8n, // projectId (indexed)
-        500n, // energyWh
-        ADDR2, // attester (indexed)
-        1, // energyType
-      ]);
-      expect(decoded.projectId).toBe(8n);
-      expect(decoded.energyWh).toBe(500n);
-      expect(decoded.attester.toLowerCase()).toBe(ADDR2.toLowerCase());
-      expect(Number(decoded.energyType)).toBe(1);
+      const decoded = encodeAndDecode("WatcherSuspended", [4n, "KYC review"]);
+      expect(decoded.watcherId).toBe(4n);
+      expect(decoded.reason).toBe("KYC review");
+    });
+  });
+
+  describe("WatcherUnsuspended", () => {
+    it("encodes and decodes correctly", () => {
+      const decoded = encodeAndDecode("WatcherUnsuspended", [4n]);
+      expect(decoded.watcherId).toBe(4n);
+    });
+  });
+
+  describe("WatcherOwnershipTransferStarted", () => {
+    it("encodes and decodes correctly", () => {
+      const decoded = encodeAndDecode("WatcherOwnershipTransferStarted", [3n, ADDR1, ADDR2]);
+      expect(decoded.watcherId).toBe(3n);
+      expect(decoded.currentOwner.toLowerCase()).toBe(ADDR1.toLowerCase());
+      expect(decoded.pendingOwner.toLowerCase()).toBe(ADDR2.toLowerCase());
+    });
+  });
+
+  describe("EnergyTypeAdminTransferStarted", () => {
+    it("encodes and decodes correctly", () => {
+      const decoded = encodeAndDecode("EnergyTypeAdminTransferStarted", [ADDR1, ADDR2]);
+      expect(decoded.currentAdmin.toLowerCase()).toBe(ADDR1.toLowerCase());
+      expect(decoded.pendingAdmin.toLowerCase()).toBe(ADDR2.toLowerCase());
     });
   });
 
