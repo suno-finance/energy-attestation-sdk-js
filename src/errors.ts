@@ -66,6 +66,9 @@ export const ContractErrorCode = {
   ReplacementProjectMismatch: "ReplacementProjectMismatch",
   TimestampOverflow: "TimestampOverflow",
   UnauthorizedAttester: "UnauthorizedAttester",
+  // Standard Solidity errors; produced by `decodeRevertData` only
+  Error: "Error", // revert("reason"): args { message }
+  Panic: "Panic", // assert / arithmetic / bounds: args { code } (decimal string)
 } as const;
 
 export type ContractErrorCode = (typeof ContractErrorCode)[keyof typeof ContractErrorCode];
@@ -148,7 +151,16 @@ export class ContractRevertError extends EnergySDKError {
     public readonly errorName: string,
     public readonly errorArgs: Record<string, unknown>,
     public readonly rawData: string,
+    /**
+     * The FIRST ABI whose error list contains the selector (registry before resolver). It is not
+     * proof of which contract reverted: three selectors exist in both ABIs, and some resolver
+     * errors come from EAS's `SchemaResolver` base. See `matchedSources` for every match.
+     */
     public readonly source: "resolver" | "registry" | "unknown",
+    /** Every ABI that contains the selector (`[]` when none). Defaults to `[source]`. */
+    public readonly matchedSources: readonly ("registry" | "resolver")[] = source === "unknown"
+      ? []
+      : [source],
   ) {
     super(`Contract reverted: ${errorName} (source: ${source})`);
     this.name = "ContractRevertError";

@@ -8,6 +8,7 @@ import {
   decodeContractError,
 } from "../src/errors.js";
 import { decodeRevertData } from "../src/revertData.js";
+import { Interface } from "ethers";
 import {
   registryInterface,
   resolverInterface,
@@ -227,7 +228,44 @@ describe("decodeRevertData (raw revert data, e.g. from a Safe simulation)", () =
     expect(err.rawData).toBe("0xdeadbeef");
   });
 
-  it.each(["0x", "", "0x12", "nothex", "0xzzzzzzzz"])("throws TypeError for %j", (bad) => {
-    expect(() => decodeRevertData(bad)).toThrow(TypeError);
+  it("decodes the standard Error(string) revert reason", () => {
+    const data = new Interface(["error Error(string message)"]).encodeErrorResult("Error", [
+      "ERC20: insufficient allowance",
+    ]);
+    const err = decodeRevertData(data);
+    expect(err.errorName).toBe("Error");
+    expect(err.errorName).toBe(ContractErrorCode.Error);
+    expect(err.errorArgs).toEqual({ message: "ERC20: insufficient allowance" });
+    expect(err.source).toBe("unknown");
+    expect(err.matchedSources).toEqual([]);
   });
+
+  it("decodes Panic(uint256) with the code as a decimal string", () => {
+    const data = new Interface(["error Panic(uint256 code)"]).encodeErrorResult("Panic", [0x11n]);
+    const err = decodeRevertData(data);
+    expect(err.errorName).toBe(ContractErrorCode.Panic);
+    expect(err.errorArgs).toEqual({ code: "17" });
+  });
+
+  it("reports every ABI that contains the selector; source is the first", () => {
+    const dual = decodeRevertData(
+      registryInterface.encodeErrorResult("ProjectNotRegistered", [3n]),
+    );
+    expect(dual.source).toBe("registry");
+    expect(dual.matchedSources).toEqual(["registry", "resolver"]);
+    const resolverOnly = decodeRevertData(resolverInterface.encodeErrorResult("AccessDenied", []));
+    expect(resolverOnly.source).toBe("resolver");
+    expect(resolverOnly.matchedSources).toEqual(["resolver"]);
+    const registryOnly = decodeRevertData(
+      registryInterface.encodeErrorResult("WatcherIsSuspended", [1n]),
+    );
+    expect(registryOnly.matchedSources).toEqual(["registry"]);
+  });
+
+  it.each(["0x", "", "0x12", "nothex", "0xzzzzzzzz", "0xdeadbeef0", "0xdeadbee"])(
+    "throws TypeError for %j",
+    (bad) => {
+      expect(() => decodeRevertData(bad)).toThrow(TypeError);
+    },
+  );
 });
