@@ -96,6 +96,26 @@ export function timestampToUtcDate(timestamp: bigint | number | string): string 
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/**
+ * Unix seconds of the first instant of the local calendar day `date`
+ * (`YYYY-MM-DD`) in an IANA time zone. DST-safe (binary search on the zone's
+ * own date formatting).
+ */
+export function localDayStart(date: string, timeZone = "UTC"): bigint {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) throw new ConfigurationError(`invalid date "${date}", expected YYYY-MM-DD`);
+  const guess = BigInt(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 1000);
+  let lo = guess - 15n * 3600n; // surely before the local midnight (offsets are within +-14h)
+  let hi = guess + 15n * 3600n; // surely on or after it
+  // invariant: timestampToDate(lo) < date <= timestampToDate(hi)
+  while (hi - lo > 1n) {
+    const mid = (lo + hi) / 2n;
+    if (timestampToDate(mid, timeZone) < date) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function getDayFormatter(timeZone: string): Intl.DateTimeFormat {
@@ -234,7 +254,12 @@ export type IntegrityIssueCode =
   /** Subgraph `lastToTimestamp` differs from the registry's last timestamp. */
   | "LAST_TIMESTAMP_MISMATCH"
   /** The subgraph reports indexing errors: its data cannot be trusted. */
-  | "SUBGRAPH_INDEXING_ERRORS";
+  | "SUBGRAPH_INDEXING_ERRORS"
+  /**
+   * Informational: reads pinned to one block failed and the comparison ran
+   * un-pinned (`inconclusive`), so a mismatch may be a race. Does not make `ok` false.
+   */
+  | "PINNED_READ_UNAVAILABLE";
 
 export interface IntegrityIssue {
   code: IntegrityIssueCode;
@@ -264,6 +289,12 @@ export interface ProjectIntegrityReport {
   /** Block both the subgraph and the chain were read at (set by `checkProjectIntegrity`). */
   subgraphBlock?: number;
   hasIndexingErrors?: boolean;
+  /**
+   * `true` when the reads could not be pinned to one block: mismatches may be a
+   * race, so do not alert on them. `ok` ignores the informational
+   * `PINNED_READ_UNAVAILABLE` issue; alert on `!ok && !inconclusive`.
+   */
+  inconclusive?: boolean;
 }
 
 /** Inputs of {@link evaluateProjectIntegrity}; all already fetched. */
@@ -284,6 +315,8 @@ export interface ProjectIntegrityInput {
   };
   subgraphBlock?: number;
   hasIndexingErrors?: boolean;
+  /** Set when the comparison could not be pinned to a common block. */
+  inconclusive?: boolean;
 }
 
 /**
@@ -370,9 +403,18 @@ export function evaluateProjectIntegrity(input: ProjectIntegrityInput): ProjectI
     });
   }
 
+  if (input.inconclusive) {
+    issues.push({
+      code: "PINNED_READ_UNAVAILABLE",
+      message:
+        "reads pinned to a common block were unavailable; the comparison is un-pinned and a mismatch may be a race",
+    });
+  }
+
   return {
     projectId: project.id,
-    ok: issues.length === 0,
+    ok: issues.every((i) => i.code === "PINNED_READ_UNAVAILABLE"),
+    inconclusive: input.inconclusive,
     subgraphBlock: input.subgraphBlock,
     hasIndexingErrors: input.hasIndexingErrors,
     kind,

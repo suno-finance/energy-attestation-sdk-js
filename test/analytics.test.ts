@@ -7,6 +7,7 @@ import {
   readingStartTimestamp,
   timestampToDate,
   timestampToUtcDate,
+  localDayStart,
   type ReadingsAttestation,
 } from "../src/analytics.js";
 import { ConfigurationError } from "../src/errors.js";
@@ -266,5 +267,16 @@ describe("aggregateReadingsByDay across DST transitions", () => {
       { date: "2024-10-27", wh: 25n },
       { date: "2024-10-28", wh: 1n },
     ]);
+  });
+});
+
+describe("localDayStart", () => {
+  const t = (iso: string) => BigInt(Date.parse(iso) / 1000);
+  it("finds local midnight across DST and offsets", () => {
+    expect(localDayStart("2024-01-03", "America/Bogota")).toBe(t("2024-01-03T05:00:00Z"));
+    expect(localDayStart("2024-03-10", "America/New_York")).toBe(t("2024-03-10T05:00:00Z"));
+    expect(localDayStart("2024-03-11", "America/New_York")).toBe(t("2024-03-11T04:00:00Z"));
+    expect(localDayStart("2024-03-31", "Europe/Madrid")).toBe(t("2024-03-30T23:00:00Z"));
+    expect(localDayStart("2024-01-03")).toBe(t("2024-01-03T00:00:00Z"));
   });
 });

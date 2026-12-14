@@ -148,11 +148,57 @@ describe("EnergyQuery replacement-aware helpers", () => {
       expect(report.issues.map((i) => i.code)).toContain("SUBGRAPH_INDEXING_ERRORS");
     });
 
-    it("reports a missing project instead of throwing", async () => {
-      stubSubgraph([], null);
+    it("reports a missing project instead of throwing, with indexing errors", async () => {
+      stubSubgraph([], null, true);
       const report = await q().checkProjectIntegrity(chain(0n), "999");
-      expect(report.issues[0]?.code).toBe("PROJECT_NOT_FOUND");
+      const codes = report.issues.map((i) => i.code);
+      expect(codes).toContain("PROJECT_NOT_FOUND");
+      expect(codes).toContain("SUBGRAPH_INDEXING_ERRORS");
       expect(report.subgraphBlock).toBe(1234);
+    });
+
+    it("retries once at an older block when the pinned read fails", async () => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy
+        .mockRejectedValueOnce(new Error("missing trie node"))
+        .mockResolvedValue(16n);
+      const report = await q().checkProjectIntegrity(c, "25");
+      expect(report.subgraphBlock).toBe(1224);
+      expect(report.inconclusive).toBeFalsy();
+      expect(report.ok).toBe(true);
+    });
+
+    it("falls back to un-pinned reads, inconclusive, without throwing", async () => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockImplementation((_id: bigint, tag?: number) =>
+        tag === undefined ? Promise.resolve(20n) : Promise.reject(new Error("header not found")),
+      );
+      const report = await q().checkProjectIntegrity(c, "25");
+      expect(report.inconclusive).toBe(true);
+      expect(report.subgraphBlock).toBeUndefined();
+      const codes = report.issues.map((i) => i.code);
+      expect(codes).toContain("PINNED_READ_UNAVAILABLE");
+      expect(codes).toContain("SUBGRAPH_TOTAL_MISMATCH"); // may be a race: do not alert
+      expect(report.ok).toBe(false);
+    });
+
+    it("an inconclusive report with no mismatch is ok", async () => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockImplementation((_id: bigint, tag?: number) =>
+        tag === undefined ? Promise.resolve(16n) : Promise.reject(new Error("header not found")),
+      );
+      const report = await q().checkProjectIntegrity(c, "25");
+      expect(report).toMatchObject({ inconclusive: true, ok: true });
+    });
+
+    it("rethrows when even un-pinned reads fail", async () => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockRejectedValue(new Error("rpc down"));
+      await expect(q().checkProjectIntegrity(c, "25")).rejects.toThrow("rpc down");
     });
   });
 
@@ -176,6 +222,46 @@ describe("EnergyQuery replacement-aware helpers", () => {
       const where = JSON.parse(fetchMock.mock.calls[0][1].body).variables.where;
       expect(where.toTimestamp_gte).toBe(String(1704067200 - 86400));
       expect(where.fromTimestamp_lte).toBe(String(1704153600 + 2 * 86400));
+      expect(r.unresolved.map((u) => u.id)).toEqual(["in"]);
+    });
+
+    it("rejects impossible dates", async () => {
+      await expect(q().getDailyEnergy("25", { dateFrom: "2026-02-30" })).rejects.toThrow(
+        ConfigurationError,
+      );
+      await expect(q().getDailyEnergy("25", { dateTo: "2026-13-01" })).rejects.toThrow(
+        ConfigurationError,
+      );
+    });
+
+    it("trims unresolved to the exact local window, not the margin", async () => {
+      // Bogota 2024-01-03 = [2024-01-03T05:00Z, 2024-01-04T05:00Z)
+      const before = {
+        ...attestation("before", false, [], "5"),
+        fromTimestamp: String(1704085200), // 2024-01-01T05:00Z
+        toTimestamp: String(1704085200 + 86400 + 3600), // ends 2024-01-02T06:00Z (inside margin, before window)
+      };
+      const touching = {
+        ...attestation("touch", false, [], "5"),
+        fromTimestamp: String(1704085200 + 86400),
+        toTimestamp: String(1704085200 + 2 * 86400 - 3600), // ends before 2024-01-03T05:00Z
+      };
+      const inside = {
+        ...attestation("in", false, [], "5"),
+        fromTimestamp: String(1704085200 + 2 * 86400),
+        toTimestamp: String(1704085200 + 3 * 86400),
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValue(respond({ data: { energyAttestations: [before, touching, inside] } })),
+      );
+      const r = await q().getDailyEnergy("25", {
+        timeZone: "America/Bogota",
+        dateFrom: "2024-01-03",
+        dateTo: "2024-01-03",
+      });
       expect(r.unresolved.map((u) => u.id)).toEqual(["in"]);
     });
 
@@ -236,11 +322,52 @@ describe("EnergyQuery replacement-aware helpers", () => {
       expect(ids).toEqual(["0x01", "0x02", "0x03", "0x04"]);
     });
 
-    it("uses an id cursor without projectId", async () => {
+    it("without projectId walks projects by id_gt then keysets each project; replacement mid-scan is safe", async () => {
+      const mk = (project: string, i: number, id: string) => ({
+        ...attestation(id, false, ["1"], "1"),
+        fromTimestamp: String(1000 + i),
+        project: { id: project, name: "p" },
+      });
+      let rows = [mk("1", 1, "a1"), mk("1", 2, "a2"), mk("1", 3, "a3"), mk("2", 1, "b1")];
+      const projects = ["1", "2", "3"];
+      let attestationCalls = 0;
+      const fetchMock = vi.fn().mockImplementation((_u: string, init: { body: string }) => {
+        const { query, variables: v } = JSON.parse(init.body);
+        if (query.includes("GetProjectIds")) {
+          const gt = v.where.id_gt as string | undefined;
+          const items = projects.filter((p) => gt === undefined || p > gt).map((id) => ({ id }));
+          return Promise.resolve(respond({ data: { projects: items.slice(0, v.first) } }));
+        }
+        const gt = v.where.fromTimestamp_gt as string | undefined;
+        const items = rows.filter(
+          (r) =>
+            r.project.id === v.where.project &&
+            (gt === undefined || Number(r.fromTimestamp) > Number(gt)),
+        );
+        // after the first attestation page, a1 is replaced by a random-uid replacement
+        if (++attestationCalls === 1) {
+          rows = rows.map((r) => (r.id === "a1" ? { ...r, id: "zz-random-uid" } : r));
+        }
+        return Promise.resolve(respond({ data: { energyAttestations: items.slice(0, v.first) } }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const ids: string[] = [];
+      for await (const a of q().iterateActiveAttestations({ first: 2 })) ids.push(a.id);
+      // a1 was served before it was replaced; a2, a3 and the other project are not lost
+      expect(ids).toEqual(["a1", "a2", "a3", "b1"]);
+      for (const call of fetchMock.mock.calls) {
+        expect(JSON.parse(call[1].body).variables.skip ?? 0).toBe(0);
+      }
+    });
+
+    it("honours projectIds order", async () => {
       const fetchMock = vi.fn().mockResolvedValue(respond({ data: { energyAttestations: [] } }));
       vi.stubGlobal("fetch", fetchMock);
-      for await (const _ of q().iterateActiveAttestations()) void _;
-      expect(JSON.parse(fetchMock.mock.calls[0][1].body).variables.orderBy).toBe("id");
+      for await (const _ of q().iterateActiveAttestations({ projectIds: ["7", "3"] })) void _;
+      const projects = fetchMock.mock.calls.map(
+        (c) => JSON.parse(c[1].body).variables.where.project,
+      );
+      expect(projects).toEqual(["7", "3"]);
     });
   });
 });
@@ -266,14 +393,17 @@ describe("EnergyQuery credential hygiene", () => {
     }
   });
 
-  it("applies the checks to protocol-relative URLs", () => {
-    expect(
-      () => new EnergyQuery({ network: Network.POLYGON, subgraphUrl: "//u:p@example.com/g" }),
-    ).toThrow(ConfigurationError);
-    expect(
-      () =>
-        new EnergyQuery({ network: Network.POLYGON, subgraphUrl: "//example.com/g", apiKey: "k" }),
-    ).not.toThrow(); // https
+  it("treats scheme-relative URLs as potentially plain http", () => {
+    const mk = (subgraphUrl: string, apiKey?: string) => () =>
+      new EnergyQuery({ network: Network.POLYGON, subgraphUrl, apiKey });
+    expect(mk("//u:p@example.com/g")).toThrow(ConfigurationError);
+    expect(mk("//example.com/g", "k")).toThrow(ConfigurationError);
+    expect(mk("/\\example.com/g", "k")).toThrow(ConfigurationError);
+    expect(mk("\\\\example.com/g", "k")).toThrow(ConfigurationError);
+    expect(mk("//graph-node:8000/g", "k")).not.toThrow();
+    expect(mk("//10.0.0.5/g", "k")).not.toThrow();
+    expect(mk("//example.com/g")).not.toThrow(); // no key to leak
+    expect(mk("/api/subgraph/x", "k")).not.toThrow();
   });
 
   it("throws for an apiKey over plain http to a public host only", () => {
@@ -340,6 +470,20 @@ describe("EnergyQuery credential hygiene", () => {
     const err = await query.getProtocol().catch((e: Error) => e);
     expect((err as Error).message).not.toMatch(/Key%2FWith|gateway\.example|Chars/i);
     expect((err as Error).cause).toBeUndefined();
+  });
+
+  it("keeps a safe error code on request errors", async () => {
+    const err = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:443"), {
+        code: "ECONNREFUSED",
+      }),
+    });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(err));
+    const e = (await new EnergyQuery({ network: Network.POLYGON })
+      .getProtocol()
+      .catch((x: Error) => x)) as Error & { code?: string };
+    expect(e.code).toBe("ECONNREFUSED");
+    expect(e.message).toContain("[ECONNREFUSED]");
   });
 
   it("redacts the apiKey from GraphQL error messages", async () => {

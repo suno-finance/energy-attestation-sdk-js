@@ -45,6 +45,7 @@ export {
   readingStartTimestamp,
   timestampToUtcDate,
   timestampToDate,
+  localDayStart,
   aggregateReadingsByDay,
   evaluateProjectIntegrity,
 } from "./analytics.js";
