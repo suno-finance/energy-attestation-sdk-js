@@ -22,7 +22,11 @@ import {
   isSubgraphMissingSuspensionFields,
 } from "../src/EnergyQuery.js";
 import frozenQueries from "./fixtures/default-queries-138ed03.json";
-import { SubgraphSuspensionFieldsMissingError } from "../src/errors.js";
+import {
+  ConfigurationError,
+  EnergySDKError,
+  SubgraphSuspensionFieldsMissingError,
+} from "../src/errors.js";
 import { NOT_V1_ANSWERS, V1_ANSWERS, realEthersCallError } from "./helpers/rpcErrors.js";
 import { evaluateProjectIntegrity, integrityAlerts } from "../src/analytics.js";
 import { Network } from "../src/types.js";
@@ -896,7 +900,9 @@ describe("default subgraph requests stay byte-identical to 138ed03", () => {
     const err = (await q()
       .getWatchers({ includeSuspension: true })
       .catch((e: unknown) => e)) as Error;
-    expect(err.message).toContain("predates");
+    expect(err.message).toBe(
+      "this subgraph deployment predates registry v2 suspension fields (Watcher.suspended); use a deployment with registry v2 support",
+    );
     expect(err).toBeInstanceOf(SubgraphSuspensionFieldsMissingError);
     expect(isSubgraphMissingSuspensionFields(err)).toBe(true);
     expect((err.cause as Error).message).toContain("has no field `suspended`");
@@ -987,13 +993,20 @@ describe("isSubgraphMissingSuspensionFields", () => {
     expect(isSubgraphMissingSuspensionFields(new Error(m))).toBe(false);
   });
 
-  it("recognises the SDK's own mapped error and a wrapper with it as cause", () => {
+  it("recognises the SDK's own mapped error class (and not a message that merely says predates)", () => {
     const mapped = new SubgraphSuspensionFieldsMissingError("predates", {
       cause: new Error("x"),
     });
     expect(isSubgraphMissingSuspensionFields(mapped)).toBe(true);
     expect(mapped.name).toBe("SubgraphSuspensionFieldsMissingError");
     expect(mapped).toBeInstanceOf(Error);
+    expect(mapped).toBeInstanceOf(EnergySDKError);
+    // cross-realm / serialised copies: same name, not an instance
+    expect(
+      isSubgraphMissingSuspensionFields(
+        Object.assign(new Error("x"), { name: "SubgraphSuspensionFieldsMissingError" }),
+      ),
+    ).toBe(true);
     expect(isSubgraphMissingSuspensionFields(new Error("predates registry v2"))).toBe(false);
   });
 
@@ -1045,6 +1058,18 @@ describe("getDailyEnergy dayAssignment and unresolved periods", () => {
       dayAssignment: "midpoint",
     });
     expect(mid.days.map((d) => d.date)).toEqual(["2024-01-02"]);
+  });
+
+  it("validates dayAssignment and timeZone before downloading", async () => {
+    const f = vi.fn();
+    vi.stubGlobal("fetch", f);
+    await expect(
+      q().getDailyEnergy("25", { dayAssignment: "end" as unknown as "start" }),
+    ).rejects.toThrow(ConfigurationError);
+    await expect(q().getDailyEnergy("25", { timeZone: "Nope/Zone" })).rejects.toThrow(
+      ConfigurationError,
+    );
+    expect(f).not.toHaveBeenCalled();
   });
 
   it("unresolved empty_readings entries carry the period", async () => {

@@ -2,6 +2,7 @@ import { ConfigurationError, SubgraphSuspensionFieldsMissingError } from "./erro
 import { getNetworkConfig } from "./networks.js";
 import {
   aggregateReadingsByDay,
+  validateAggregateOptions,
   evaluateProjectIntegrity,
   localDayStart,
   dayStartUtc,
@@ -131,7 +132,13 @@ const MISSING_SUSPENSION_FIELD: RegExp[] = [
  * selections). Lets callers tell "old subgraph" from a transient error.
  */
 export function isSubgraphMissingSuspensionFields(err: unknown): boolean {
-  if (err instanceof SubgraphSuspensionFieldsMissingError) return true;
+  if (
+    err instanceof SubgraphSuspensionFieldsMissingError ||
+    // survives ESM/CJS dual loads and serialisation, where instanceof fails
+    (err as { name?: unknown } | null)?.name === "SubgraphSuspensionFieldsMissingError"
+  ) {
+    return true;
+  }
   const msg = (err as { message?: unknown } | null)?.message;
   return typeof msg === "string" && MISSING_SUSPENSION_FIELD.some((re) => re.test(msg));
 }
@@ -986,7 +993,8 @@ export class EnergyQuery {
    *
    * @param options.dateFrom - First local day to keep (`YYYY-MM-DD`, inclusive)
    * @param options.dateTo - Last local day to keep (`YYYY-MM-DD`, inclusive)
-   * @throws {ConfigurationError} On a malformed or impossible date or an unknown time zone.
+   * @throws {ConfigurationError} On a malformed or impossible date, an unknown time zone or an
+   *   unknown `dayAssignment` (all checked before anything is downloaded).
    */
   async getDailyEnergy(
     projectId: string,
@@ -997,6 +1005,7 @@ export class EnergyQuery {
       dayAssignment?: "start" | "midpoint";
     } = {},
   ): Promise<AggregateReadingsResult> {
+    validateAggregateOptions(options); // before any download
     const { dateFrom, dateTo } = options;
     const timeZone = options.timeZone ?? "UTC";
     const filters: Omit<AttestationFilters, "skip" | "replaced"> = { projectId };

@@ -132,28 +132,65 @@ describe("aggregateReadingsByDay", () => {
     expect(r.unresolved[0]?.toTimestamp).toBe(String(JAN1_BOGOTA));
   });
 
-  it("tolerates a missing energyWh when readings are empty (counts as 0)", () => {
+  it("reports empty readings with a missing/null energyWh as unknown (null), never as 0", () => {
     const { energyWh: _omit, ...noEnergy } = att({ id: "n", readings: [] });
     void _omit;
-    const r = aggregateReadingsByDay([noEnergy, { ...noEnergy, id: "u", energyWh: undefined }]);
+    const r = aggregateReadingsByDay([
+      noEnergy,
+      { ...noEnergy, id: "u", energyWh: undefined },
+      { ...noEnergy, id: "nul", energyWh: null },
+      att({ id: "known0", readings: [], energyWh: "0" }),
+    ]);
     expect(r.days).toEqual([]);
-    expect(r.unresolved).toEqual([]);
+    expect(r.totalWh).toBe(0n);
+    expect(r.unresolved.map((u) => [u.id, u.energyWh, u.reason])).toEqual([
+      ["n", null, "empty_readings"],
+      ["u", null, "empty_readings"],
+      ["nul", null, "empty_readings"],
+    ]);
+    expect(r.unresolved[0]).toMatchObject({
+      fromTimestamp: String(JAN1_BOGOTA),
+      toTimestamp: String(JAN1_BOGOTA + 3 * DAY),
+    });
   });
 
-  it("tolerates a missing energyWh with readings and reports an inverted period as 0 Wh", () => {
+  it("reports an inverted period with unknown energy as null, with its period", () => {
     const { energyWh: _omit, ...noEnergy } = att({ id: "n", toTimestamp: String(JAN1_BOGOTA) });
     void _omit;
     const r = aggregateReadingsByDay([noEnergy]);
-    expect(r.unresolved[0]).toMatchObject({ id: "n", energyWh: "0", reason: "invalid_period" });
+    expect(r.unresolved).toEqual([
+      {
+        id: "n",
+        energyWh: null,
+        reason: "invalid_period",
+        fromTimestamp: String(JAN1_BOGOTA),
+        toTimestamp: String(JAN1_BOGOTA),
+      },
+    ]);
   });
 
-  it("throws a typed ConfigurationError for a malformed energyWh or reading", () => {
-    expect(() => aggregateReadingsByDay([att({ id: "x", readings: [], energyWh: "abc" })])).toThrow(
+  it("echoes a known energyWh exactly as given", () => {
+    const r = aggregateReadingsByDay([att({ id: "e", readings: [], energyWh: " 0500 " })]);
+    expect(r.unresolved[0]?.energyWh).toBe(" 0500 ");
+  });
+
+  it("throws ConfigurationError (class, not just message) for malformed numbers", () => {
+    const call = (a: ReturnType<typeof att>) => () => aggregateReadingsByDay([a]);
+    expect(call(att({ id: "x", readings: [], energyWh: "abc" }))).toThrow(ConfigurationError);
+    expect(call(att({ id: "x", readings: [], energyWh: "" }))).toThrow(ConfigurationError);
+    expect(call(att({ id: "x", toTimestamp: String(JAN1_BOGOTA), energyWh: "1.5" }))).toThrow(
       ConfigurationError,
     );
-    expect(() => aggregateReadingsByDay([att({ id: "y", readings: ["1", "x1", "3"] })])).toThrow(
+    expect(call(att({ id: "y", readings: ["1", "x1", "3"] }))).toThrow(ConfigurationError);
+    expect(call(att({ id: "y", readings: ["1", "x1", "3"] }))).toThrow(
       /attestation y: readings\[1\] is not an integer/,
     );
+  });
+
+  it("does not parse energyWh when the readings are valid and resolvable", () => {
+    const r = aggregateReadingsByDay([att({ id: "ok", energyWh: "not-a-number" })]);
+    expect(r.totalWh).toBe(60n);
+    expect(r.unresolved).toEqual([]);
   });
 
   describe("dayAssignment", () => {
@@ -190,6 +227,27 @@ describe("aggregateReadingsByDay", () => {
       for (const timeZone of ["UTC", "Europe/Madrid"]) {
         expect(dates({ timeZone, dayAssignment: "midpoint" })).toEqual(dates({ timeZone }));
       }
+    });
+
+    it("midpoint is floor((2i+1)*(to-from)/(2n)) in integer seconds when the span does not divide evenly", () => {
+      // span D=3 s, n=4: start offsets floor(i*3/4) = 0,0,1,2; midpoint offsets
+      // floor((2i+1)*3/8) = 0,1,1,2. from = 23:59:59 Bogota on Jan 1, so offset 0 is Jan 1 and
+      // any offset >= 1 is Jan 2.
+      const from = Date.UTC(2024, 0, 2, 4, 59, 59) / 1000;
+      const a = att({
+        id: "r",
+        fromTimestamp: String(from),
+        toTimestamp: String(from + 3),
+        readings: ["1", "10", "100", "1000"],
+      });
+      const by = (m: "start" | "midpoint") =>
+        aggregateReadingsByDay([a], { timeZone: "America/Bogota", dayAssignment: m }).days.map(
+          (d) => `${d.date}=${d.wh}`,
+        );
+      expect(by("start")).toEqual(["2024-01-01=11", "2024-01-02=1100"]);
+      // floor midpoint; a rounding-up midpoint (1,2,2,3) would give Jan 2 = 1111, and
+      // start + D/(2n) (= start, since D/(2n) floors to 0) would give the "start" split
+      expect(by("midpoint")).toEqual(["2024-01-01=1", "2024-01-02=1110"]);
     });
 
     it("rejects an unknown dayAssignment", () => {
