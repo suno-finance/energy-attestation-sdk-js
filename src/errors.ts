@@ -122,6 +122,20 @@ export class ConfigurationError extends EnergySDKError {
   }
 }
 
+/**
+ * Thrown by the opt-in suspension calls of `EnergyQuery` (`includeSuspension`, `suspended`,
+ * `includeWatcherSuspension`, `getWatcherSuspension`) when the subgraph deployment has no
+ * registry v2 suspension fields. The raw GraphQL error is attached as `cause`.
+ * `isSubgraphMissingSuspensionFields` recognises this class as well as the raw GraphQL texts.
+ */
+export class SubgraphSuspensionFieldsMissingError extends EnergySDKError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message);
+    this.name = "SubgraphSuspensionFieldsMissingError";
+    if (options?.cause !== undefined) this.cause = options.cause;
+  }
+}
+
 export class ContractRevertError extends EnergySDKError {
   /**
    * Plain-language explanation of the revert, when the SDK has one (registry v2 reasons such

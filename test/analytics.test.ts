@@ -114,12 +114,110 @@ describe("aggregateReadingsByDay", () => {
       att({ id: "zero", readings: [], energyWh: "0" }),
     ]);
     expect(r.days).toEqual([]);
-    expect(r.unresolved).toEqual([{ id: "e", energyWh: "500", reason: "empty_readings" }]);
+    expect(r.unresolved).toEqual([
+      {
+        id: "e",
+        energyWh: "500",
+        reason: "empty_readings",
+        fromTimestamp: String(JAN1_BOGOTA),
+        toTimestamp: String(JAN1_BOGOTA + 3 * DAY),
+      },
+    ]);
   });
 
   it("reports an inverted period as unresolved", () => {
     const r = aggregateReadingsByDay([att({ id: "bad", toTimestamp: String(JAN1_BOGOTA) })]);
     expect(r.unresolved[0]?.reason).toBe("invalid_period");
+    expect(r.unresolved[0]?.fromTimestamp).toBe(String(JAN1_BOGOTA));
+    expect(r.unresolved[0]?.toTimestamp).toBe(String(JAN1_BOGOTA));
+  });
+
+  it("tolerates a missing energyWh when readings are empty (counts as 0)", () => {
+    const { energyWh: _omit, ...noEnergy } = att({ id: "n", readings: [] });
+    void _omit;
+    const r = aggregateReadingsByDay([noEnergy, { ...noEnergy, id: "u", energyWh: undefined }]);
+    expect(r.days).toEqual([]);
+    expect(r.unresolved).toEqual([]);
+  });
+
+  it("tolerates a missing energyWh with readings and reports an inverted period as 0 Wh", () => {
+    const { energyWh: _omit, ...noEnergy } = att({ id: "n", toTimestamp: String(JAN1_BOGOTA) });
+    void _omit;
+    const r = aggregateReadingsByDay([noEnergy]);
+    expect(r.unresolved[0]).toMatchObject({ id: "n", energyWh: "0", reason: "invalid_period" });
+  });
+
+  it("throws a typed ConfigurationError for a malformed energyWh or reading", () => {
+    expect(() => aggregateReadingsByDay([att({ id: "x", readings: [], energyWh: "abc" })])).toThrow(
+      ConfigurationError,
+    );
+    expect(() => aggregateReadingsByDay([att({ id: "y", readings: ["1", "x1", "3"] })])).toThrow(
+      /attestation y: readings\[1\] is not an integer/,
+    );
+  });
+
+  describe("dayAssignment", () => {
+    const D0 = Date.UTC(2024, 0, 2) / 1000; // 2024-01-02T00:00Z
+    const daily = att({
+      id: "d",
+      fromTimestamp: String(D0),
+      toTimestamp: String(D0 + 3 * DAY),
+      readings: ["10", "20", "30"],
+    });
+    const dates = (o: Parameters<typeof aggregateReadingsByDay>[1]) =>
+      aggregateReadingsByDay([daily], o).days.map((d) => `${d.date}=${d.wh}`);
+
+    it("default is start: 00:00Z readings fall on the previous Bogota day", () => {
+      expect(dates({ timeZone: "America/Bogota" })).toEqual([
+        "2024-01-01=10",
+        "2024-01-02=20",
+        "2024-01-03=30",
+      ]);
+      expect(dates({ timeZone: "America/Bogota", dayAssignment: "start" })).toEqual(
+        dates({ timeZone: "America/Bogota" }),
+      );
+    });
+
+    it("midpoint puts them on the day they mostly cover", () => {
+      expect(dates({ timeZone: "America/Bogota", dayAssignment: "midpoint" })).toEqual([
+        "2024-01-02=10",
+        "2024-01-03=20",
+        "2024-01-04=30",
+      ]);
+    });
+
+    it("start and midpoint agree in UTC and Madrid for 00:00Z daily readings", () => {
+      for (const timeZone of ["UTC", "Europe/Madrid"]) {
+        expect(dates({ timeZone, dayAssignment: "midpoint" })).toEqual(dates({ timeZone }));
+      }
+    });
+
+    it("rejects an unknown dayAssignment", () => {
+      expect(() =>
+        aggregateReadingsByDay([daily], { dayAssignment: "end" as unknown as "start" }),
+      ).toThrow(ConfigurationError);
+    });
+
+    it("Madrid follows DST: the 2024-03-31 local day has 23 hourly readings", () => {
+      const f = Date.UTC(2024, 2, 30, 22) / 1000;
+      const r = aggregateReadingsByDay(
+        [
+          att({
+            id: "m",
+            fromTimestamp: String(f),
+            toTimestamp: String(f + 48 * 3600),
+            readings: Array.from({ length: 48 }, () => "1"),
+            energyWh: "48",
+          }),
+        ],
+        { timeZone: "Europe/Madrid" },
+      );
+      expect(r.days.map((d) => `${d.date}=${d.wh}`)).toEqual([
+        "2024-03-30=1",
+        "2024-03-31=23",
+        "2024-04-01=24",
+      ]);
+    });
   });
 
   it("merges several attestations into the same day and sorts ascending", () => {

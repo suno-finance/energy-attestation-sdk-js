@@ -37,7 +37,19 @@ export interface UnresolvedAttestation {
   id: string;
   energyWh: string;
   reason: UnresolvedReason;
+  /** Start of the attestation's period (Unix seconds as a string), so a consumer can spread it. */
+  fromTimestamp: string;
+  /** Exclusive end of the attestation's period (Unix seconds as a string). */
+  toTimestamp: string;
 }
+
+/**
+ * Input of {@link aggregateReadingsByDay}: a {@link ReadingsAttestation} whose `energyWh` may be
+ * missing (only needed to report unresolved attestations; a missing value counts as 0).
+ */
+export type AggregateReadingsInput = Omit<ReadingsAttestation, "energyWh"> & {
+  energyWh?: string | null;
+};
 
 export interface AggregateReadingsOptions {
   /**
@@ -51,6 +63,14 @@ export interface AggregateReadingsOptions {
    * double counts the energy.
    */
   includeReplaced?: boolean;
+  /**
+   * Which instant of a reading decides its day. `"start"` (default, the subgraph's rule): the
+   * local day containing the reading's start. `"midpoint"`: the local day containing
+   * `start + interval / 2` (integer seconds, rounded down), which puts e.g. a daily reading that
+   * starts at 00:00 UTC on the day it mostly covers in a time zone west of UTC. Either way a reading
+   * is never split across days. Only `"start"` reconciles with `getDailySnapshots`.
+   */
+  dayAssignment?: "start" | "midpoint";
 }
 
 export interface AggregateReadingsResult {
@@ -166,27 +186,51 @@ export function timestampToDate(timestamp: bigint | number | string, timeZone = 
   return `${year.padStart(4, "0")}-${month}-${day}`;
 }
 
+/** `energyWh` as a bigint; a missing value counts as 0, a malformed one is a typed error. */
+function parseEnergy(attestation: { id: string; energyWh?: string | null }): bigint {
+  const value = attestation.energyWh;
+  if (value === undefined || value === null) return 0n;
+  try {
+    return BigInt(value);
+  } catch {
+    throw new ConfigurationError(
+      `attestation ${attestation.id}: energyWh is not an integer (${String(value)})`,
+    );
+  }
+}
+
 /**
  * Aggregates attestation readings into calendar days of an arbitrary IANA time
  * zone (e.g. `America/Bogota`).
  *
  * Reading `i` of an attestation with `n` readings starts at
  * `fromTimestamp + i * (toTimestamp - fromTimestamp) / n` and is assigned, in
- * full, to the local day that contains its start. A reading that straddles
- * local midnight is therefore not split.
+ * full, to the local day that contains its start (or, with
+ * `dayAssignment: "midpoint"`, its midpoint). A reading that straddles local
+ * midnight is therefore not split. The default is the subgraph's rule: a
+ * reading starting at 00:00 UTC belongs to the PREVIOUS local day west of UTC.
+ * The day is read from the zone's own calendar, so DST shifts are followed
+ * (a local day can have 23 or 25 hours).
+ *
+ * A missing `energyWh` counts as 0 (only used to report `unresolved`).
  *
  * Replaced attestations are skipped unless `includeReplaced` is set. An
  * attestation with energy but no `readings` cannot be resolved and is reported
  * in `unresolved` rather than spread uniformly.
  *
- * @throws {ConfigurationError} If `timeZone` is not a valid IANA zone.
+ * @throws {ConfigurationError} If `timeZone` is not a valid IANA zone, `dayAssignment` is
+ *   unknown, or an `energyWh` / reading is not an integer.
  */
 export function aggregateReadingsByDay(
-  attestations: ReadingsAttestation[],
+  attestations: AggregateReadingsInput[],
   options: AggregateReadingsOptions = {},
 ): AggregateReadingsResult {
   const timeZone = options.timeZone ?? "UTC";
   getDayFormatter(timeZone); // fail fast on an invalid zone, even with no attestations
+  const dayAssignment = options.dayAssignment ?? "start";
+  if (dayAssignment !== "start" && dayAssignment !== "midpoint") {
+    throw new ConfigurationError(`dayAssignment must be "start" or "midpoint"`);
+  }
 
   const byDay = new Map<string, bigint>();
   const unresolved: UnresolvedAttestation[] = [];
@@ -195,12 +239,15 @@ export function aggregateReadingsByDay(
     if (attestation.replaced && !options.includeReplaced) continue;
 
     const n = attestation.readings.length;
+    const energyWh = parseEnergy(attestation);
     if (n === 0) {
-      if (BigInt(attestation.energyWh) > 0n) {
+      if (energyWh > 0n) {
         unresolved.push({
           id: attestation.id,
-          energyWh: attestation.energyWh,
+          energyWh: energyWh.toString(),
           reason: "empty_readings",
+          fromTimestamp: String(attestation.fromTimestamp),
+          toTimestamp: String(attestation.toTimestamp),
         });
       }
       continue;
@@ -211,15 +258,29 @@ export function aggregateReadingsByDay(
     if (to <= from) {
       unresolved.push({
         id: attestation.id,
-        energyWh: attestation.energyWh,
+        energyWh: energyWh.toString(),
         reason: "invalid_period",
+        fromTimestamp: String(attestation.fromTimestamp),
+        toTimestamp: String(attestation.toTimestamp),
       });
       continue;
     }
 
     attestation.readings.forEach((reading, i) => {
-      const date = timestampToDate(readingStartTimestamp(from, to, n, i), timeZone);
-      byDay.set(date, (byDay.get(date) ?? 0n) + BigInt(reading));
+      const at =
+        dayAssignment === "start"
+          ? readingStartTimestamp(from, to, n, i)
+          : from + (BigInt(2 * i + 1) * (to - from)) / BigInt(2 * n);
+      const date = timestampToDate(at, timeZone);
+      let wh: bigint;
+      try {
+        wh = BigInt(reading);
+      } catch {
+        throw new ConfigurationError(
+          `attestation ${attestation.id}: readings[${i}] is not an integer (${String(reading)})`,
+        );
+      }
+      byDay.set(date, (byDay.get(date) ?? 0n) + wh);
     });
   }
 

@@ -22,6 +22,7 @@ import {
   isSubgraphMissingSuspensionFields,
 } from "../src/EnergyQuery.js";
 import frozenQueries from "./fixtures/default-queries-138ed03.json";
+import { SubgraphSuspensionFieldsMissingError } from "../src/errors.js";
 import { NOT_V1_ANSWERS, V1_ANSWERS, realEthersCallError } from "./helpers/rpcErrors.js";
 import { evaluateProjectIntegrity, integrityAlerts } from "../src/analytics.js";
 import { Network } from "../src/types.js";
@@ -896,6 +897,8 @@ describe("default subgraph requests stay byte-identical to 138ed03", () => {
       .getWatchers({ includeSuspension: true })
       .catch((e: unknown) => e)) as Error;
     expect(err.message).toContain("predates");
+    expect(err).toBeInstanceOf(SubgraphSuspensionFieldsMissingError);
+    expect(isSubgraphMissingSuspensionFields(err)).toBe(true);
     expect((err.cause as Error).message).toContain("has no field `suspended`");
   });
 
@@ -984,8 +987,71 @@ describe("isSubgraphMissingSuspensionFields", () => {
     expect(isSubgraphMissingSuspensionFields(new Error(m))).toBe(false);
   });
 
+  it("recognises the SDK's own mapped error and a wrapper with it as cause", () => {
+    const mapped = new SubgraphSuspensionFieldsMissingError("predates", {
+      cause: new Error("x"),
+    });
+    expect(isSubgraphMissingSuspensionFields(mapped)).toBe(true);
+    expect(mapped.name).toBe("SubgraphSuspensionFieldsMissingError");
+    expect(mapped).toBeInstanceOf(Error);
+    expect(isSubgraphMissingSuspensionFields(new Error("predates registry v2"))).toBe(false);
+  });
+
   it("ignores non-errors", () => {
     expect(isSubgraphMissingSuspensionFields(undefined)).toBe(false);
     expect(isSubgraphMissingSuspensionFields("has no field suspended")).toBe(false);
+  });
+});
+
+describe("getDailyEnergy dayAssignment and unresolved periods", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const FROM = String(Date.UTC(2024, 0, 2) / 1000);
+  const TO = String(Date.UTC(2024, 0, 3) / 1000);
+  const row = (id: string, readings: string[], energyWh: string) => ({
+    id,
+    fromTimestamp: FROM,
+    toTimestamp: TO,
+    energyWh,
+    attester: "0x1",
+    metadataURI: null,
+    readings,
+    replaced: false,
+    replacedBy: null,
+    replaces: null,
+    blockTimestamp: "1",
+    blockNumber: "1",
+    txHash: "0x",
+    project: { id: "25", name: "p" },
+    energyType: { id: "1", name: "solar_pv" },
+  });
+  const stub = (rows: unknown[]) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ data: { energyAttestations: rows } }),
+      }),
+    );
+  const q = () => new EnergyQuery({ network: Network.POLYGON });
+
+  it("passes dayAssignment through (default start, midpoint opt-in)", async () => {
+    stub([row("a", ["7"], "7")]);
+    const start = await q().getDailyEnergy("25", { timeZone: "America/Bogota" });
+    expect(start.days.map((d) => d.date)).toEqual(["2024-01-01"]);
+    const mid = await q().getDailyEnergy("25", {
+      timeZone: "America/Bogota",
+      dayAssignment: "midpoint",
+    });
+    expect(mid.days.map((d) => d.date)).toEqual(["2024-01-02"]);
+  });
+
+  it("unresolved empty_readings entries carry the period", async () => {
+    stub([row("e", [], "500")]);
+    const r = await q().getDailyEnergy("25");
+    expect(r.unresolved).toEqual([
+      { id: "e", energyWh: "500", reason: "empty_readings", fromTimestamp: FROM, toTimestamp: TO },
+    ]);
   });
 });

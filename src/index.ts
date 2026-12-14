@@ -34,6 +34,7 @@ export {
   ContractRevertError,
   TransactionError,
   ContractErrorCode,
+  SubgraphSuspensionFieldsMissingError,
   describeContractError,
 } from "./errors.js";
 export type { ContractErrorCode as ContractErrorCodeType } from "./errors.js";
@@ -67,6 +68,7 @@ export type {
   UnresolvedReason,
   UnresolvedAttestation,
   AggregateReadingsOptions,
+  AggregateReadingsInput,
   AggregateReadingsResult,
   OnChainTotalsReader,
   IntegrityIssueCode,

@@ -1,4 +1,4 @@
-import { ConfigurationError } from "./errors.js";
+import { ConfigurationError, SubgraphSuspensionFieldsMissingError } from "./errors.js";
 import { getNetworkConfig } from "./networks.js";
 import {
   aggregateReadingsByDay,
@@ -131,6 +131,7 @@ const MISSING_SUSPENSION_FIELD: RegExp[] = [
  * selections). Lets callers tell "old subgraph" from a transient error.
  */
 export function isSubgraphMissingSuspensionFields(err: unknown): boolean {
+  if (err instanceof SubgraphSuspensionFieldsMissingError) return true;
   const msg = (err as { message?: unknown } | null)?.message;
   return typeof msg === "string" && MISSING_SUSPENSION_FIELD.some((re) => re.test(msg));
 }
@@ -144,7 +145,7 @@ async function withSuspensionFieldMapping<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (err) {
     if (isSubgraphMissingSuspensionFields(err)) {
-      throw new Error(OLD_SUBGRAPH_MESSAGE, { cause: err });
+      throw new SubgraphSuspensionFieldsMissingError(OLD_SUBGRAPH_MESSAGE, { cause: err });
     }
     throw err;
   }
@@ -989,7 +990,12 @@ export class EnergyQuery {
    */
   async getDailyEnergy(
     projectId: string,
-    options: { timeZone?: string; dateFrom?: string; dateTo?: string } = {},
+    options: {
+      timeZone?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      dayAssignment?: "start" | "midpoint";
+    } = {},
   ): Promise<AggregateReadingsResult> {
     const { dateFrom, dateTo } = options;
     const timeZone = options.timeZone ?? "UTC";
@@ -1011,7 +1017,10 @@ export class EnergyQuery {
     const attestations: SubgraphEnergyAttestation[] = [];
     for await (const a of this.iterateActiveAttestations(filters)) attestations.push(a);
 
-    const result = aggregateReadingsByDay(attestations, { timeZone });
+    const result = aggregateReadingsByDay(attestations, {
+      timeZone,
+      dayAssignment: options.dayAssignment,
+    });
     if (!dateFrom && !dateTo) return result;
 
     const days = result.days.filter(
