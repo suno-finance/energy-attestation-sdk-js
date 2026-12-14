@@ -105,6 +105,37 @@ type IntegritySnapshot =
 const DAY_MARGIN_SECONDS = 86_400n;
 
 /**
+ * `true` when `err` is the GraphQL error a subgraph deployment WITHOUT registry v2 support
+ * returns for the suspension fields (`Type \`Watcher\` has no field \`suspended\``, also for
+ * `suspendedReason`, `suspendedAt`, `pendingOwner`, `suspensions`, and `Project`-side watcher
+ * selections). Lets callers tell "old subgraph" from a transient error.
+ */
+export function isSubgraphMissingSuspensionFields(err: unknown): boolean {
+  const msg = (err as { message?: unknown } | null)?.message;
+  return (
+    typeof msg === "string" &&
+    /\bno field\b[^|]*\b(suspended|suspendedReason|suspendedAt|pendingOwner|suspensions)\b/i.test(
+      msg,
+    )
+  );
+}
+
+const OLD_SUBGRAPH_MESSAGE =
+  "this subgraph deployment predates registry v2 suspension fields (Watcher.suspended); use a deployment with registry v2 support";
+
+/** Runs `fn`, mapping the old-subgraph GraphQL error to one clear message (same rule everywhere). */
+async function withSuspensionFieldMapping<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (isSubgraphMissingSuspensionFields(err)) {
+      throw new Error(OLD_SUBGRAPH_MESSAGE, { cause: err });
+    }
+    throw err;
+  }
+}
+
+/**
  * `true` only when `err` is a genuine EVM revert with no revert data: what a v1 registry proxy
  * returns for a function it does not have (`isWatcherSuspended`).
  *
@@ -375,11 +406,17 @@ export class EnergyQuery {
    * Returns a single watcher by ID, including its projects, attesters,
    * and ownership history.
    */
-  async getWatcher(id: string): Promise<SubgraphWatcherDetail | null> {
-    const data = await this.query<{ watcher: SubgraphWatcherDetail | null }>(
-      `query GetWatcher($id: ID!) {
+  async getWatcher(
+    id: string,
+    options: { includeSuspension?: boolean } = {},
+  ): Promise<SubgraphWatcherDetail | null> {
+    const suspension = options.includeSuspension ? "suspended suspendedReason suspendedAt" : "";
+    const run = () =>
+      this.query<{ watcher: SubgraphWatcherDetail | null }>(
+        `query GetWatcher($id: ID!) {
         watcher(id: $id) {
           id
+          ${suspension}
           name
           owner
           registered
@@ -416,8 +453,9 @@ export class EnergyQuery {
           }
         }
       }`,
-      { id },
-    );
+        { id },
+      );
+    const data = options.includeSuspension ? await withSuspensionFieldMapping(run) : await run();
     return data.watcher;
   }
 
@@ -430,16 +468,21 @@ export class EnergyQuery {
       orderDirection = "desc",
       registered,
       owner,
+      suspended,
     } = filters;
+    const includeSuspension = filters.includeSuspension === true || suspended !== undefined;
 
     const where: Record<string, unknown> = {};
     if (registered !== undefined) where["registered"] = registered;
     if (owner) where["owner"] = owner.toLowerCase();
+    if (suspended !== undefined) where["suspended"] = suspended;
 
-    const data = await this.query<{ watchers: SubgraphWatcher[] }>(
-      `query GetWatchers($first: Int, $skip: Int, $orderBy: Watcher_orderBy, $orderDirection: OrderDirection, $where: Watcher_filter) {
+    const run = () =>
+      this.query<{ watchers: SubgraphWatcher[] }>(
+        `query GetWatchers($first: Int, $skip: Int, $orderBy: Watcher_orderBy, $orderDirection: OrderDirection, $where: Watcher_filter) {
         watchers(first: $first, skip: $skip, orderBy: $orderBy, orderDirection: $orderDirection, where: $where) {
           id
+          ${includeSuspension ? "suspended suspendedReason suspendedAt" : ""}
           name
           owner
           registered
@@ -450,8 +493,9 @@ export class EnergyQuery {
           createdAtBlock
         }
       }`,
-      { first: first + 1, skip, orderBy, orderDirection, where },
-    );
+        { first: first + 1, skip, orderBy, orderDirection, where },
+      );
+    const data = includeSuspension ? await withSuspensionFieldMapping(run) : await run();
     const hasMore = data.watchers.length > first;
     return { items: hasMore ? data.watchers.slice(0, first) : data.watchers, hasMore };
   }
@@ -477,16 +521,17 @@ export class EnergyQuery {
    * Requires a subgraph deployment with registry v2 support (fields `Watcher.suspended`,
    * `suspendedReason`, `suspendedAt`, `pendingOwner`, `suspensions`). Older deployments reject
    * the query with a GraphQL "has no field" error, which is mapped to a clear `Error`
-   * ("this subgraph deployment predates registry v2 suspension fields").
+   * ("this subgraph deployment predates registry v2 suspension fields"; classify it with
+   * `isSubgraphMissingSuspensionFields`). At most 100 episodes are returned, oldest first;
+   * `suspensionsTruncated` tells whether there are more.
    * For the live on-chain flag use `sdk.read.isWatcherSuspended`.
    *
    * Protocol-wide totals in the subgraph (`getProtocol`, `getEnergyTypes`) exclude suspended
    * watchers; every per-watcher, per-project and per-attestation figure keeps its value.
    */
   async getWatcherSuspension(watcherId: string): Promise<SubgraphWatcherSuspension | null> {
-    let data: { watcher: SubgraphWatcherSuspension | null };
-    try {
-      data = await this.query<{ watcher: SubgraphWatcherSuspension | null }>(
+    const data = await withSuspensionFieldMapping(() =>
+      this.query<{ watcher: Omit<SubgraphWatcherSuspension, "suspensionsTruncated"> | null }>(
         `query GetWatcherSuspension($id: ID!) {
         watcher(id: $id) {
           id
@@ -494,7 +539,7 @@ export class EnergyQuery {
           suspendedReason
           suspendedAt
           pendingOwner
-          suspensions(orderBy: suspendedAt, orderDirection: asc, first: 100) {
+          suspensions(orderBy: suspendedAt, orderDirection: asc, first: 101) {
             id
             reason
             suspendedAt
@@ -507,21 +552,16 @@ export class EnergyQuery {
         }
       }`,
         { id: watcherId },
-      );
-    } catch (err) {
-      if (
-        /\bno field\b[^|]*\b(suspended|suspendedReason|suspendedAt|pendingOwner|suspensions)\b/i.test(
-          String((err as Error)?.message),
-        )
-      ) {
-        throw new Error(
-          "this subgraph deployment predates registry v2 suspension fields (Watcher.suspended); use a deployment with registry v2 support",
-          { cause: err },
-        );
-      }
-      throw err;
-    }
-    return data.watcher;
+      ),
+    );
+    const w = data.watcher;
+    if (!w) return null;
+    const truncated = w.suspensions.length > 100;
+    return {
+      ...w,
+      suspensions: truncated ? w.suspensions.slice(0, 100) : w.suspensions,
+      suspensionsTruncated: truncated,
+    };
   }
 
   /** Returns the full ownership transfer history for a watcher. */
@@ -554,13 +594,21 @@ export class EnergyQuery {
   // ---------------------------------------------------------------------------
 
   /** Returns a single project by ID. */
-  async getProject(id: string): Promise<SubgraphProject | null> {
-    return this.fetchProject(id);
+  async getProject(
+    id: string,
+    options: { includeWatcherSuspension?: boolean } = {},
+  ): Promise<SubgraphProject | null> {
+    return this.fetchProject(id, undefined, options.includeWatcherSuspension === true);
   }
 
-  private async fetchProject(id: string, block?: number): Promise<SubgraphProject | null> {
-    const data = await this.query<{ project: SubgraphProject | null }>(
-      `query GetProject($id: ID!, $block: Block_height) {
+  private async fetchProject(
+    id: string,
+    block?: number,
+    withSuspension = false,
+  ): Promise<SubgraphProject | null> {
+    const run = () =>
+      this.query<{ project: SubgraphProject | null }>(
+        `query GetProject($id: ID!, $block: Block_height) {
         project(id: $id, block: $block) {
           id
           name
@@ -572,12 +620,13 @@ export class EnergyQuery {
           attestationCount
           createdAt
           createdAtBlock
-          watcher { id name }
+          watcher { id name ${withSuspension ? "suspended" : ""} }
           energyType { id name }
         }
       }`,
-      { id, block: block === undefined ? undefined : { number: block } },
-    );
+        { id, block: block === undefined ? undefined : { number: block } },
+      );
+    const data = withSuspension ? await withSuspensionFieldMapping(run) : await run();
     return data.project;
   }
 
@@ -591,6 +640,7 @@ export class EnergyQuery {
       watcherId,
       energyTypeId,
       registered,
+      includeWatcherSuspension,
     } = filters;
 
     const where: Record<string, unknown> = {};
@@ -601,8 +651,9 @@ export class EnergyQuery {
       where["energyType"] = energyTypeId === "0" ? null : energyTypeId;
     }
 
-    const data = await this.query<{ projects: SubgraphProject[] }>(
-      `query GetProjects($first: Int, $skip: Int, $orderBy: Project_orderBy, $orderDirection: OrderDirection, $where: Project_filter) {
+    const run = () =>
+      this.query<{ projects: SubgraphProject[] }>(
+        `query GetProjects($first: Int, $skip: Int, $orderBy: Project_orderBy, $orderDirection: OrderDirection, $where: Project_filter) {
         projects(first: $first, skip: $skip, orderBy: $orderBy, orderDirection: $orderDirection, where: $where) {
           id
           name
@@ -614,12 +665,13 @@ export class EnergyQuery {
           attestationCount
           createdAt
           createdAtBlock
-          watcher { id name }
+          watcher { id name ${includeWatcherSuspension ? "suspended" : ""} }
           energyType { id name }
         }
       }`,
-      { first: first + 1, skip, orderBy, orderDirection, where },
-    );
+        { first: first + 1, skip, orderBy, orderDirection, where },
+      );
+    const data = includeWatcherSuspension ? await withSuspensionFieldMapping(run) : await run();
     const hasMore = data.projects.length > first;
     return { items: hasMore ? data.projects.slice(0, first) : data.projects, hasMore };
   }

@@ -50,6 +50,16 @@ export interface SubgraphEnergyType {
 export interface SubgraphWatcher {
   /** watcherId as string */
   id: string;
+  /**
+   * Suspension fields: present ONLY when the call was made with `includeSuspension: true`
+   * (they exist only on subgraph deployments with registry v2 support).
+   * `true` between `WatcherSuspended` and `WatcherUnsuspended`.
+   */
+  suspended?: boolean;
+  /** Reason of the current suspension (`null` when not suspended). Opt-in, see `suspended`. */
+  suspendedReason?: string | null;
+  /** Block timestamp of the current suspension (`null` when not suspended). Opt-in. */
+  suspendedAt?: string | null;
   name: string;
   owner: string;
   registered: boolean;
@@ -110,7 +120,11 @@ export interface SubgraphProject {
   /** Unix timestamp as string */
   createdAt: string;
   createdAtBlock: string;
-  watcher: { id: string; name: string };
+  /**
+   * `suspended` is present only when the call was made with `includeWatcherSuspension: true`
+   * (subgraph deployments with registry v2 support only).
+   */
+  watcher: { id: string; name: string; suspended?: boolean };
   /** null = consumer project */
   energyType: { id: string; name: string } | null;
 }
@@ -227,8 +241,10 @@ export interface SubgraphWatcherSuspension {
   suspendedAt: string | null;
   /** Owner proposed by `transferWatcherOwnership`; `null` when no proposal is open. */
   pendingOwner: string | null;
-  /** Every suspension episode, oldest first (first 100). */
+  /** Suspension episodes, oldest first, at most 100 (see `suspensionsTruncated`). */
   suspensions: SubgraphWatcherSuspensionEpisode[];
+  /** `true` when the watcher has more than 100 episodes and `suspensions` holds only the oldest 100. */
+  suspensionsTruncated: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -246,11 +262,27 @@ export interface WatcherFilters {
   registered?: boolean;
   /** Filter by owner address */
   owner?: string;
+  /**
+   * Filter by suspension state (`true` = currently suspended). Needs a subgraph deployment with
+   * registry v2 support; older ones fail with the "predates registry v2" error.
+   */
+  suspended?: boolean;
+  /**
+   * Also select `suspended`, `suspendedReason` and `suspendedAt` on each watcher. Opt-in because
+   * those fields do not exist on older subgraph deployments (the query would fail there with the
+   * "predates registry v2" error). Implied by `suspended`.
+   */
+  includeSuspension?: boolean;
 }
 
 export interface ProjectFilters {
   first?: number;
   skip?: number;
+  /**
+   * Also select `watcher.suspended`. Opt-in: the field exists only on subgraph deployments with
+   * registry v2 support (older ones fail with the "predates registry v2" error).
+   */
+  includeWatcherSuspension?: boolean;
   orderBy?: "createdAt" | "totalGeneratedWh" | "totalConsumedWh" | "attestationCount";
   orderDirection?: "asc" | "desc";
   /** Filter by watcher ID */
