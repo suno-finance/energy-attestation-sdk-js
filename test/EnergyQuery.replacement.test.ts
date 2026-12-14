@@ -292,6 +292,16 @@ describe("EnergyQuery replacement-aware helpers", () => {
       "subgraph deployment not yet available",
       "entity was pruned",
       "wallet not found",
+      "blockchain entity was pruned",
+      "rate limit state is not available",
+      "request history is not available for this key",
+      "Blocked: key pruned from allowlist",
+      "prepared statement is not available",
+      "statement cache was pruned",
+      "upstate node is pruned",
+      "the indexer is not behind",
+      "Indexer allocation closed; you are behind on payments",
+      "unknown block explorer",
     ])("does not treat %j as a pin problem", async (message) => {
       stubSubgraph(["7", "9"]);
       const c = chain(16n);
@@ -304,6 +314,14 @@ describe("EnergyQuery replacement-aware helpers", () => {
       "does not have access to archive state",
       "unknown block",
       "block 0x4d2 not found",
+      "required historical state unavailable (reexec=128)",
+      "block #123 not found",
+      "Block with number 123 not found",
+      "No state available for block 0x1",
+      "state at block 12 is pruned",
+      "block 12 has been pruned",
+      "the indexer is behind",
+      "unknown block (-32000)",
       "historical state is not available",
       "Failed: data for block number 1234 is therefore not yet available",
     ])("recognises %j as a pin problem", async (message) => {

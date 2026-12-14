@@ -54,16 +54,24 @@ const PIN_RETRY_BLOCKS = 10;
  * returned, because it can carry an RPC URL or key.
  */
 const PIN_UNAVAILABLE_PATTERNS: [RegExp, string][] = [
-  [/missing trie node/i, "missing trie node"],
-  [/header not found/i, "header not found"],
-  [/\bunknown block\b/i, "block not found"],
-  [/\bblock(?: number)? (?:0x[0-9a-f]+ |\d+ )?(?:is )?not found/i, "block not found"],
-  [/does not have access to archive state/i, "archive state unavailable"],
-  [/(?:state|history)[^|]{0,40}is (?:not available|pruned)/i, "pruned state"],
-  [/(?:state|block|history)[^|]{0,30}\bpruned\b/i, "pruned state"],
-  [/has only indexed up to block/i, "indexer behind"],
-  [/data for block number \d+ is therefore not yet available/i, "indexer behind"],
-  [/indexer[^|]{0,40}behind/i, "indexer behind"],
+  [/\bmissing trie node\b/i, "missing trie node"],
+  [/\bheader not found\b/i, "header not found"],
+  [/\bunknown block\b(?!\s+[a-z])/i, "block not found"],
+  [
+    /\bblock (?:#\d+|0x[0-9a-f]+|\d+|number \d+|with (?:number|hash) \S+) (?:was |is )?not found\b/i,
+    "block not found",
+  ],
+  [/\bdoes not have access to archive state\b/i, "archive state unavailable"],
+  [/\bno state available for block\b/i, "pruned state"],
+  [
+    /\bhistorical state\b[^|]{0,60}\b(?:is not available|not available|unavailable|pruned)\b/i,
+    "pruned state",
+  ],
+  [/\bstate at block \S+ (?:is |has been )?(?:pruned|not available)\b/i, "pruned state"],
+  [/\bblock (?:#\d+|0x[0-9a-f]+|\d+) (?:has been |is )?pruned\b/i, "pruned state"],
+  [/\bhas only indexed up to block\b/i, "indexer behind"],
+  [/\bdata for block number \d+ is therefore not yet available\b/i, "indexer behind"],
+  [/\bindexer (?:is |fell |is running )?behind\b/i, "indexer behind"],
 ];
 
 /** Returns a fixed label when `err` means a pinned block is unavailable, else undefined. */
@@ -865,11 +873,16 @@ export class EnergyQuery {
    * same block `N`. A subgraph that is behind the chain head is therefore fine.
    * The report carries `subgraphBlock` and `hasIndexingErrors`.
    *
-   * Pinned reads can fail in a recognised way (non-archive RPC "missing trie
-   * node" / "header not found" / "block not found" / pruned state, a gateway
-   * indexer "has only indexed up to block"). It then retries once at `N - 10`,
-   * and if that fails too reads un-pinned. Any other error (timeouts, 429,
-   * GraphQL errors, un-pinned failures) is rethrown.
+   * Pinned reads can fail in a recognised way, and only then it retries once
+   * at `N - 10` and, if that fails too, reads un-pinned. Recognised errors:
+   * RPC `missing trie node`, `header not found`, `unknown block`, `block ... not
+   * found`, `does not have access to archive state`, `no state available for
+   * block`, `historical state ... not available/pruned`, `state at block ... pruned`;
+   * subgraph `has only indexed up to block`, `data for block number N is
+   * therefore not yet available`, `indexer (is) behind`. Any other error
+   * (timeouts, 429, GraphQL errors, un-pinned failures) is rethrown. The
+   * `PINNED_READ_UNAVAILABLE` message carries a fixed label for the reason,
+   * never the error text (it may embed an RPC URL or key).
    *
    * An un-pinned report has `inconclusive: true` and an informational
    * `PINNED_READ_UNAVAILABLE` issue (message includes the reason). Alert rule:
