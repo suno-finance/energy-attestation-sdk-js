@@ -8,6 +8,9 @@ import type {
 } from "../types.js";
 import { decodeAttestationData } from "../encoding.js";
 
+/** Block number, hash or tag (`"latest"`) to read the registry at. */
+export type BlockTag = number | bigint | string;
+
 function toBigInt(value: bigint | number | string): bigint {
   return typeof value === "bigint" ? value : BigInt(value);
 }
@@ -47,18 +50,30 @@ export class ReadModule {
   }
 
   /** Returns the last attested timestamp (chain tip) for a project. */
-  async getProjectLastTimestamp(projectId: number | bigint): Promise<bigint> {
-    return toBigInt(await this.ctx.registry.getProjectLastTimestamp(projectId));
+  async getProjectLastTimestamp(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint> {
+    return toBigInt(
+      await (blockTag === undefined
+        ? this.ctx.registry.getProjectLastTimestamp(projectId)
+        : this.ctx.registry.getProjectLastTimestamp(projectId, { blockTag })),
+    );
   }
 
   /** Returns cumulative generated energy (Wh) for a project. */
-  async getTotalGeneratedEnergy(projectId: number | bigint): Promise<bigint> {
-    return toBigInt(await this.ctx.registry.getTotalGeneratedEnergy(projectId));
+  async getTotalGeneratedEnergy(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint> {
+    return toBigInt(
+      await (blockTag === undefined
+        ? this.ctx.registry.getTotalGeneratedEnergy(projectId)
+        : this.ctx.registry.getTotalGeneratedEnergy(projectId, { blockTag })),
+    );
   }
 
   /** Returns cumulative consumed energy (Wh) for a project. */
-  async getTotalConsumedEnergy(projectId: number | bigint): Promise<bigint> {
-    return toBigInt(await this.ctx.registry.getTotalConsumedEnergy(projectId));
+  async getTotalConsumedEnergy(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint> {
+    return toBigInt(
+      await (blockTag === undefined
+        ? this.ctx.registry.getTotalConsumedEnergy(projectId)
+        : this.ctx.registry.getTotalConsumedEnergy(projectId, { blockTag })),
+    );
   }
 
   /** Returns cumulative generated energy (Wh) across all projects under a watcher. */

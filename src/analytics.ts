@@ -203,9 +203,19 @@ export function aggregateReadingsByDay(
 
 /** What the integrity check needs from the chain. `EnergySDK.read` satisfies it. */
 export interface OnChainTotalsReader {
-  getTotalGeneratedEnergy(projectId: number | bigint): Promise<bigint>;
-  getTotalConsumedEnergy(projectId: number | bigint): Promise<bigint>;
-  getProjectLastTimestamp(projectId: number | bigint): Promise<bigint>;
+  /** `blockTag` pins the read to a block so it can be compared with a pinned subgraph query. */
+  getTotalGeneratedEnergy(
+    projectId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<bigint>;
+  getTotalConsumedEnergy(
+    projectId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<bigint>;
+  getProjectLastTimestamp(
+    projectId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<bigint>;
 }
 
 export type IntegrityIssueCode =
@@ -222,7 +232,9 @@ export type IntegrityIssueCode =
   /** An attestation has energy but the subgraph holds no readings for it. */
   | "ATTESTATION_READINGS_EMPTY"
   /** Subgraph `lastToTimestamp` differs from the registry's last timestamp. */
-  | "LAST_TIMESTAMP_MISMATCH";
+  | "LAST_TIMESTAMP_MISMATCH"
+  /** The subgraph reports indexing errors: its data cannot be trusted. */
+  | "SUBGRAPH_INDEXING_ERRORS";
 
 export interface IntegrityIssue {
   code: IntegrityIssueCode;
@@ -249,6 +261,9 @@ export interface ProjectIntegrityReport {
   };
   activeAttestationCount: number;
   issues: IntegrityIssue[];
+  /** Block both the subgraph and the chain were read at (set by `checkProjectIntegrity`). */
+  subgraphBlock?: number;
+  hasIndexingErrors?: boolean;
 }
 
 /** Inputs of {@link evaluateProjectIntegrity}; all already fetched. */
@@ -267,6 +282,8 @@ export interface ProjectIntegrityInput {
     totalConsumed: bigint;
     lastTimestamp: bigint;
   };
+  subgraphBlock?: number;
+  hasIndexingErrors?: boolean;
 }
 
 /**
@@ -346,9 +363,18 @@ export function evaluateProjectIntegrity(input: ProjectIntegrityInput): ProjectI
     });
   }
 
+  if (input.hasIndexingErrors) {
+    issues.push({
+      code: "SUBGRAPH_INDEXING_ERRORS",
+      message: "the subgraph reports indexing errors",
+    });
+  }
+
   return {
     projectId: project.id,
     ok: issues.length === 0,
+    subgraphBlock: input.subgraphBlock,
+    hasIndexingErrors: input.hasIndexingErrors,
     kind,
     totals: { onChainWh, subgraphProjectWh, activeAttestationsWh, activeReadingsWh },
     activeAttestationCount: activeAttestations.length,

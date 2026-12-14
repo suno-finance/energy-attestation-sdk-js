@@ -130,6 +130,18 @@ describe("ReadModule", () => {
     });
   });
 
+  describe("blockTag", () => {
+    it("passes blockTag as call overrides only when given", async () => {
+      const ctx = createMockContext();
+      const m = getMock(ctx.registry, "getTotalGeneratedEnergy").mockResolvedValue(5n);
+      const mod = new ReadModule(ctx);
+      await mod.getTotalGeneratedEnergy(1);
+      expect(m).toHaveBeenLastCalledWith(1);
+      await mod.getTotalGeneratedEnergy(1, 1234);
+      expect(m).toHaveBeenLastCalledWith(1, { blockTag: 1234 });
+    });
+  });
+
   describe("getTotalConsumedEnergy", () => {
     it("returns bigint energy total", async () => {
       const ctx = createMockContext();

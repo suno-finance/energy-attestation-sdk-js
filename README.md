@@ -397,7 +397,7 @@ if (!report.ok) {
 
 It checks the subgraph project total, the sum of the active attestations' `energyWh`, the sum of their `readings` and `lastToTimestamp` against the registry, and flags any attestation whose `readings` are empty (while it has energy) or do not add up to its `energyWh`. Issue codes: `PROJECT_NOT_FOUND`, `SUBGRAPH_TOTAL_MISMATCH`, `ACTIVE_ATTESTATIONS_TOTAL_MISMATCH`, `READINGS_TOTAL_MISMATCH`, `ATTESTATION_READINGS_SUM_MISMATCH`, `ATTESTATION_READINGS_EMPTY`, `LAST_TIMESTAMP_MISMATCH`. The pure variant `evaluateProjectIntegrity({ project, activeAttestations, onChain })` runs on data you already fetched.
 
-> The Graph limits `skip` to 5000, so the iterators cannot page past 5000 entities of one query. Narrow the query (by project or time range) for very large histories.
+> `iterateActiveAttestations` pages with a keyset cursor (not `skip`), so it is not subject to The Graph's 5000 `skip` cap and is safe against replacements landing mid-scan. The other `iterate*` helpers still page with `skip`. `checkProjectIntegrity` pins the subgraph query and the on-chain reads to the same block (the subgraph's `_meta` block) and reports it as `subgraphBlock`; it also reports `hasIndexingErrors`.
 
 ---
 
@@ -504,7 +504,9 @@ const sdk = await EnergySDK.fromSigner({
 | `apiKey`      | `string`  | Yes\*    | Your personal API key from [The Graph Studio](https://thegraph.com/studio). Required to query the hosted subgraphs. |
 | `subgraphUrl` | `string`  | No       | Override the default subgraph URL (e.g. for self-hosted deployments)                                                |
 
-> `subgraphUrl` may be an `https://` URL, a root-relative proxy path (`/api/subgraph/<id>`) or `http://localhost`. The constructor throws `ConfigurationError` for embedded credentials (`user:pass@`), other schemes, or an `apiKey` that would be sent over plain `http` to a non-local host. Errors never contain the API key or the endpoint URL.
+> `subgraphUrl` may be an `https://` URL, a relative proxy path (`/api/subgraph/<id>`) or an `http://` URL. The constructor throws `ConfigurationError` for embedded credentials (`user:pass@`), non-http(s) schemes, and an `apiKey` that would be sent over plain `http` to a **public** host (loopback, RFC1918, single-label docker names and `host.docker.internal` are exempt). This is stricter than 1.2.0. Error messages have the key and URL redacted on a best-effort basis; do not rely on that to log secrets.
+>
+> Dependency note: this repository overrides `ws` to a patched version for its own development installs. The override does not travel with the package; consumers get `ethers`' own `ws` pin (only used by WebSocket providers, which the SDK does not use).
 
 > \* Each developer brings their own free API key. The subgraphs are shared infrastructure — you don't need to deploy your own.
 

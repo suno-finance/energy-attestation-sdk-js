@@ -9,20 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.0] - 2026-12-14
 
-Additive release. No breaking change.
+Mostly additive, with one small behavior change under **Changed** (stricter `subgraphUrl`/`apiKey` validation).
 
 ### Added
 
 - **`getActiveAttestations` / `iterateActiveAttestations`** — attestations with `replaced: false` forced, so totals do not double count replaced periods. Standalone `filterActiveAttestations` / `isActiveAttestation` for lists already in memory.
 - **`aggregateReadingsByDay` and `EnergyQuery.getDailyEnergy`** — aggregate attestation `readings` into calendar days of any IANA time zone (e.g. `America/Bogota`), using reading `i` start = `from + i * (to - from) / n`. Attestations with energy but no readings are reported in `unresolved` instead of being spread uniformly. Helpers `readingStartTimestamp`, `timestampToDate`, `timestampToUtcDate`.
-- **`EnergyQuery.checkProjectIntegrity` / `evaluateProjectIntegrity`** — compares subgraph project totals, the sum of active attestations and of their readings, and `lastToTimestamp` with the on-chain registry accumulators; flags attestations with empty or inconsistent `readings`.
+- **`EnergyQuery.checkProjectIntegrity` / `evaluateProjectIntegrity`** — compares subgraph project totals, the sum of active attestations and of their readings, and `lastToTimestamp` with the on-chain registry accumulators; flags attestations with empty or inconsistent `readings`. It reads the subgraph's `_meta` block `N`, queries the subgraph pinned to `N` and reads the registry at the same block (`blockTag` is now an optional last argument of `sdk.read.getTotalGeneratedEnergy`, `getTotalConsumedEnergy` and `getProjectLastTimestamp`), so a lagging indexer does not cause false mismatches. The report includes `subgraphBlock` and `hasIndexingErrors`.
+- **`iterateActiveAttestations` pages with a keyset cursor** (`fromTimestamp_gt` per project, `id_gt` without a project) instead of `skip`: a replacement landing mid-scan cannot skip live rows and The Graph's 5000 `skip` cap no longer applies. `getDailyEnergy({dateFrom,dateTo})` only downloads attestations overlapping the window (one day margin for time zone edges).
 - **`DAILY_SNAPSHOT_TIME_ZONE`** and documentation: `DailyEnergySnapshot` buckets are UTC days, not local days.
 - **Replacement pre-flight** now also checks that the replacement targets the same project as the original (the resolver reverts with `ReplacementProjectMismatch`).
 
+### Changed
+
+- **Behavior change: stricter `EnergyQuery` configuration checks.** The constructor now throws `ConfigurationError` when (a) `subgraphUrl` embeds credentials (`user:pass@`), (b) `subgraphUrl` is an absolute URL with a scheme other than http(s) (a protocol-relative `//host` gets the same checks as https), or (c) an `apiKey` would be sent over plain `http://` to a **public** host, or the key contains whitespace or control characters. 1.2.0 accepted all of these. Plain `http` with an `apiKey` is still accepted for loopback (`127.0.0.0/8`, `::1`, `localhost`, `*.localhost`, `0.0.0.0`), RFC1918 ranges, single-label hostnames (docker service names) and `host.docker.internal`. Relative and other non-absolute strings are accepted as before.
+- Request errors no longer carry the raw `cause` (it can embed the URL or key); the message has the key and endpoint redacted on a best-effort basis (raw, percent-encoded, normalized and case-insensitive forms). A non-JSON response yields a clear error.
+
 ### Security
 
-- `EnergyQuery` rejects credentials embedded in `subgraphUrl`, non-http(s) schemes, an `apiKey` sent over plain `http` to a non-local host, and API keys with whitespace or control characters. The API key and endpoint URL are redacted from error messages, and a non-JSON response yields a clear error.
-- Dev tooling updated within semver ranges and `ws` overridden for development installs: `npm audit` reports 0 vulnerabilities. The published package has no runtime dependencies.
+- Dev tooling updated within semver ranges and `ws` overridden: `npm audit` reports 0 vulnerabilities. The `ws` override applies only to installs of this repository; consumers of the package get `ethers`' own `ws` pin (the SDK uses `JsonRpcProvider` over HTTP and does not use WebSockets). The published package has no runtime dependencies.
 
 ### Notes
 

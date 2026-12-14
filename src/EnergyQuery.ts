@@ -30,19 +30,44 @@ import type {
 /** Printable ASCII without whitespace: safe as an HTTP header value. */
 const API_KEY_PATTERN = /^[\x21-\x7e]+$/;
 
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const DAY_MARGIN_SECONDS = 86_400n;
+
+/** Unix seconds of `YYYY-MM-DD` 00:00 UTC. */
+function dayStartUtc(date: string): bigint {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+    throw new ConfigurationError(`invalid date "${date}", expected YYYY-MM-DD`);
+  }
+  return BigInt(Date.parse(`${date}T00:00:00Z`) / 1000);
+}
+
+/** Loopback, RFC1918, single-label (docker service) and host.docker.internal hosts. */
+function isLocalOrPrivateHost(rawHostname: string): boolean {
+  const host = rawHostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "host.docker.internal" || host === "::1" || host === "0.0.0.0") return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  // single-label name such as a docker-compose service ("subgraph")
+  return !host.includes(".") && !host.includes(":");
+}
 
 /**
- * Rejects subgraph URLs that would leak credentials. Relative URLs (a browser
- * app behind its own proxy, e.g. `/api/subgraph/<id>`) are allowed as they are.
+ * Rejects subgraph URLs that would leak credentials: embedded `user:pass@`,
+ * non-http(s) schemes, and an `apiKey` sent over plain http to a public host.
+ * Root-relative proxy paths (`/api/subgraph/<id>`) and any other string that is
+ * not an absolute URL are accepted as before (1.2.0 accepted any string).
+ * A protocol-relative `//host/path` gets the same checks as an https URL.
  */
 function validateSubgraphUrl(url: string, apiKey: string | undefined): void {
-  if (url.startsWith("/")) return;
   let parsed: URL;
   try {
-    parsed = new URL(url);
+    parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
   } catch {
-    throw new ConfigurationError("subgraphUrl is not a valid absolute or root-relative URL");
+    return; // not absolute (e.g. "/api/x" or "api/x"): resolved by fetch against the page origin
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new ConfigurationError("subgraphUrl must use http(s)");
@@ -52,9 +77,9 @@ function validateSubgraphUrl(url: string, apiKey: string | undefined): void {
       "subgraphUrl must not embed credentials (user:password@) — pass the key as apiKey",
     );
   }
-  if (apiKey && parsed.protocol === "http:" && !LOCAL_HOSTS.has(parsed.hostname)) {
+  if (apiKey && parsed.protocol === "http:" && !isLocalOrPrivateHost(parsed.hostname)) {
     throw new ConfigurationError(
-      "refusing to send the apiKey over plain http — use an https subgraphUrl",
+      "refusing to send the apiKey over plain http to a public host — use an https subgraphUrl",
     );
   }
 }
@@ -96,11 +121,36 @@ export class EnergyQuery {
     }
   }
 
-  /** Removes the API key and the endpoint URL (which may embed the key in its path) from error text. */
+  /**
+   * Best-effort removal of the API key and endpoint URL (which may embed the
+   * key in its path) from error text: raw, percent-encoded, normalized-URL and
+   * case-insensitive forms.
+   */
   private redact(text: string): string {
+    const needles = new Set<string>();
+    const add = (v: string | undefined) => {
+      if (v && v.length >= 3) needles.add(v);
+    };
+    if (this.apiKey) {
+      add(this.apiKey);
+      add(encodeURIComponent(this.apiKey));
+      add(encodeURI(this.apiKey));
+    }
+    add(this.url);
+    try {
+      const u = new URL(this.url);
+      add(u.href);
+      add(`${u.origin}${u.pathname}`);
+      if (u.pathname.length > 1) add(u.pathname);
+      add(u.host);
+    } catch {
+      // relative URL: nothing more to normalize
+    }
     let out = text;
-    if (this.apiKey) out = out.split(this.apiKey).join("[redacted]");
-    out = out.split(this.url).join("[subgraph url]");
+    // longest first so a full URL is replaced before its parts
+    for (const n of [...needles].sort((x, y) => y.length - x.length)) {
+      out = out.replace(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[redacted]");
+    }
     return out;
   }
 
@@ -123,10 +173,9 @@ export class EnergyQuery {
         signal: controller.signal,
       });
     } catch (err) {
-      throw new Error(
-        `Subgraph request failed (query: ${queryName}): ${this.redact(String(err))}`,
-        { cause: err },
-      );
+      // The raw error is deliberately not attached as `cause`: it can embed the URL or API key.
+      // eslint-disable-next-line preserve-caught-error
+      throw new Error(`Subgraph request failed (query: ${queryName}): ${this.redact(String(err))}`);
     } finally {
       clearTimeout(timer);
     }
@@ -331,9 +380,13 @@ export class EnergyQuery {
 
   /** Returns a single project by ID. */
   async getProject(id: string): Promise<SubgraphProject | null> {
+    return this.fetchProject(id);
+  }
+
+  private async fetchProject(id: string, block?: number): Promise<SubgraphProject | null> {
     const data = await this.query<{ project: SubgraphProject | null }>(
-      `query GetProject($id: ID!) {
-        project(id: $id) {
+      `query GetProject($id: ID!, $block: Block_height) {
+        project(id: $id, block: $block) {
           id
           name
           registered
@@ -348,7 +401,7 @@ export class EnergyQuery {
           energyType { id name }
         }
       }`,
-      { id },
+      { id, block: block === undefined ? undefined : { number: block } },
     );
     return data.project;
   }
@@ -447,11 +500,11 @@ export class EnergyQuery {
   async getAttestations(
     filters: AttestationFilters = {},
   ): Promise<PageResult<SubgraphEnergyAttestation>> {
+    return this.fetchAttestations(filters, this.buildAttestationWhere(filters));
+  }
+
+  private buildAttestationWhere(filters: AttestationFilters): Record<string, unknown> {
     const {
-      first = 100,
-      skip = 0,
-      orderBy = "fromTimestamp",
-      orderDirection = "asc",
       projectId,
       projectIds,
       attester,
@@ -475,12 +528,23 @@ export class EnergyQuery {
     if (energyTypeId !== undefined) {
       where["energyType"] = energyTypeId === "0" ? null : energyTypeId;
     }
+    return where;
+  }
+
+  private async fetchAttestations(
+    paging: Pick<AttestationFilters, "first" | "skip" | "orderDirection"> & {
+      orderBy?: AttestationFilters["orderBy"] | "id";
+    },
+    where: Record<string, unknown>,
+    block?: number,
+  ): Promise<PageResult<SubgraphEnergyAttestation>> {
+    const { first = 100, skip = 0, orderBy = "fromTimestamp", orderDirection = "asc" } = paging;
 
     const data = await this.query<{
       energyAttestations: SubgraphEnergyAttestation[];
     }>(
-      `query GetAttestations($first: Int, $skip: Int, $orderBy: EnergyAttestation_orderBy, $orderDirection: OrderDirection, $where: EnergyAttestation_filter) {
-        energyAttestations(first: $first, skip: $skip, orderBy: $orderBy, orderDirection: $orderDirection, where: $where) {
+      `query GetAttestations($first: Int, $skip: Int, $orderBy: EnergyAttestation_orderBy, $orderDirection: OrderDirection, $where: EnergyAttestation_filter, $block: Block_height) {
+        energyAttestations(first: $first, skip: $skip, orderBy: $orderBy, orderDirection: $orderDirection, where: $where, block: $block) {
           id
           fromTimestamp
           toTimestamp
@@ -498,7 +562,14 @@ export class EnergyQuery {
           energyType { id name }
         }
       }`,
-      { first: first + 1, skip, orderBy, orderDirection, where },
+      {
+        first: first + 1,
+        skip,
+        orderBy,
+        orderDirection,
+        where,
+        block: block === undefined ? undefined : { number: block },
+      },
     );
     const hasMore = data.energyAttestations.length > first;
     return {
@@ -535,11 +606,57 @@ export class EnergyQuery {
     return this.getAttestations({ ...filters, replaced: false });
   }
 
-  /** Async generator over every active attestation matching the filters. */
+  /**
+   * Async generator over every active attestation matching the filters.
+   *
+   * Pages with a keyset cursor, not `skip`, so a replacement landing mid-scan
+   * cannot make it skip live rows, and The Graph's 5000 `skip` cap does not
+   * apply. With `projectId` (the default order) the cursor is `fromTimestamp_gt`
+   * (unique per project among active attestations, ascending). Without
+   * `projectId` it is `id_gt` and rows come in `id` order. A custom
+   * `orderBy`/`orderDirection` falls back to `skip` paging.
+   */
   async *iterateActiveAttestations(
     filters: Omit<AttestationFilters, "skip" | "replaced"> = {},
   ): AsyncGenerator<SubgraphEnergyAttestation> {
-    yield* this.iterateAttestations({ ...filters, replaced: false });
+    yield* this.iterateActiveKeyset(filters);
+  }
+
+  private async *iterateActiveKeyset(
+    filters: Omit<AttestationFilters, "skip" | "replaced">,
+    block?: number,
+  ): AsyncGenerator<SubgraphEnergyAttestation> {
+    const first = filters.first ?? 100;
+    const baseWhere = this.buildAttestationWhere({ ...filters, replaced: false });
+    const defaultOrder =
+      (filters.orderBy === undefined || filters.orderBy === "fromTimestamp") &&
+      (filters.orderDirection === undefined || filters.orderDirection === "asc");
+
+    if (!defaultOrder) {
+      let skip = 0;
+      while (true) {
+        const r = await this.fetchAttestations({ ...filters, first, skip }, baseWhere, block);
+        yield* r.items;
+        if (!r.hasMore) return;
+        skip += first;
+      }
+    }
+
+    const byProject = filters.projectId !== undefined && defaultOrder;
+    const key = byProject ? "fromTimestamp" : "id";
+    let cursor: string | undefined;
+    while (true) {
+      const where = cursor === undefined ? baseWhere : { ...baseWhere, [`${key}_gt`]: cursor };
+      const r = await this.fetchAttestations(
+        { first, skip: 0, orderBy: key, orderDirection: "asc" },
+        where,
+        block,
+      );
+      yield* r.items;
+      const last = r.items[r.items.length - 1];
+      if (!r.hasMore || !last) return;
+      cursor = last[key];
+    }
   }
 
   /**
@@ -549,6 +666,10 @@ export class EnergyQuery {
    * Unlike `getDailySnapshots`, whose days are UTC days, this returns local
    * calendar days, e.g. `timeZone: "America/Bogota"`.
    *
+   * With `dateFrom`/`dateTo` only the attestations overlapping that window
+   * (plus a one day margin for time zone edges) are downloaded, and
+   * `unresolved` only lists attestations overlapping it.
+   *
    * @param options.dateFrom - First local day to keep (`YYYY-MM-DD`, inclusive)
    * @param options.dateTo - Last local day to keep (`YYYY-MM-DD`, inclusive)
    */
@@ -556,11 +677,23 @@ export class EnergyQuery {
     projectId: string,
     options: { timeZone?: string; dateFrom?: string; dateTo?: string } = {},
   ): Promise<AggregateReadingsResult> {
+    const { dateFrom, dateTo } = options;
+    const filters: Omit<AttestationFilters, "skip" | "replaced"> = { projectId };
+    let windowStart: bigint | undefined;
+    let windowEnd: bigint | undefined;
+    if (dateFrom) {
+      windowStart = dayStartUtc(dateFrom) - DAY_MARGIN_SECONDS;
+      filters.toTimestamp_gte = windowStart.toString();
+    }
+    if (dateTo) {
+      windowEnd = dayStartUtc(dateTo) + 2n * DAY_MARGIN_SECONDS;
+      filters.fromTimestamp_lte = windowEnd.toString();
+    }
+
     const attestations: SubgraphEnergyAttestation[] = [];
-    for await (const a of this.iterateActiveAttestations({ projectId })) attestations.push(a);
+    for await (const a of this.iterateActiveAttestations(filters)) attestations.push(a);
 
     const result = aggregateReadingsByDay(attestations, { timeZone: options.timeZone });
-    const { dateFrom, dateTo } = options;
     if (!dateFrom && !dateTo) return result;
 
     const days = result.days.filter(
@@ -568,17 +701,31 @@ export class EnergyQuery {
     );
     let totalWh = 0n;
     for (const d of days) totalWh += d.wh;
-    return { days, totalWh, unresolved: result.unresolved };
+    const byId = new Map(attestations.map((a) => [a.id, a]));
+    const unresolved = result.unresolved.filter((u) => {
+      const a = byId.get(u.id);
+      if (!a) return true;
+      return (
+        (windowStart === undefined || BigInt(a.toTimestamp) >= windowStart) &&
+        (windowEnd === undefined || BigInt(a.fromTimestamp) <= windowEnd)
+      );
+    });
+    return { days, totalWh, unresolved };
   }
 
   /**
    * Compares a project's subgraph data with the on-chain registry accumulators
    * and reports every mismatch (it never throws on a mismatch).
    *
+   * To avoid racing the indexer, it reads the subgraph's current block `N`
+   * (`_meta`), queries the subgraph pinned to `N` and reads the registry at the
+   * same block `N`. A subgraph that is behind the chain head is therefore fine.
+   * The report carries `subgraphBlock` and `hasIndexingErrors`.
+   *
    * Checks the subgraph project total, the sum of the active attestations'
    * `energyWh`, the sum of their `readings` and `lastToTimestamp` against the
    * registry, and flags attestations whose `readings` are empty or do not add
-   * up to `energyWh`.
+   * up to `energyWh`. It always scans the project's full history (totals need it).
    *
    * @param chain - Anything exposing the registry getters; pass `sdk.read`.
    */
@@ -586,7 +733,14 @@ export class EnergyQuery {
     chain: OnChainTotalsReader,
     projectId: string,
   ): Promise<ProjectIntegrityReport> {
-    const project = await this.getProject(projectId);
+    const meta = await this.query<{
+      _meta: { block: { number: number }; hasIndexingErrors: boolean } | null;
+    }>(`query GetMeta { _meta { block { number } hasIndexingErrors } }`);
+    if (!meta._meta) throw new Error("Subgraph did not return _meta");
+    const block = meta._meta.block.number;
+    const hasIndexingErrors = meta._meta.hasIndexingErrors;
+
+    const project = await this.fetchProject(projectId, block);
     if (!project) {
       return {
         projectId,
@@ -602,22 +756,28 @@ export class EnergyQuery {
         issues: [
           { code: "PROJECT_NOT_FOUND", message: `project ${projectId} is not in the subgraph` },
         ],
+        subgraphBlock: block,
+        hasIndexingErrors,
       };
     }
 
     const activeAttestations: SubgraphEnergyAttestation[] = [];
-    for await (const a of this.iterateActiveAttestations({ projectId })) activeAttestations.push(a);
+    for await (const a of this.iterateActiveKeyset({ projectId }, block)) {
+      activeAttestations.push(a);
+    }
 
     const [totalGenerated, totalConsumed, lastTimestamp] = await Promise.all([
-      chain.getTotalGeneratedEnergy(BigInt(projectId)),
-      chain.getTotalConsumedEnergy(BigInt(projectId)),
-      chain.getProjectLastTimestamp(BigInt(projectId)),
+      chain.getTotalGeneratedEnergy(BigInt(projectId), block),
+      chain.getTotalConsumedEnergy(BigInt(projectId), block),
+      chain.getProjectLastTimestamp(BigInt(projectId), block),
     ]);
 
     return evaluateProjectIntegrity({
       project,
       activeAttestations,
       onChain: { totalGenerated, totalConsumed, lastTimestamp },
+      subgraphBlock: block,
+      hasIndexingErrors,
     });
   }
 

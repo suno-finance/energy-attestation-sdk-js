@@ -225,3 +225,46 @@ describe("evaluateProjectIntegrity", () => {
     expect(r.ok).toBe(true);
   });
 });
+
+describe("aggregateReadingsByDay across DST transitions", () => {
+  function hourly(startIso: string, count: number): ReadingsAttestation {
+    const from = Date.parse(startIso) / 1000;
+    return att({
+      id: "dst",
+      fromTimestamp: String(from),
+      toTimestamp: String(from + count * 3600),
+      energyWh: String(count),
+      readings: Array<string>(count).fill("1"),
+    });
+  }
+  const run = (startIso: string, count: number, timeZone: string) =>
+    aggregateReadingsByDay([hourly(startIso, count)], { timeZone }).days;
+
+  it("New York spring forward (2024-03-10) is a 23 hour day", () => {
+    expect(run("2024-03-10T05:00:00Z", 24, "America/New_York")).toEqual([
+      { date: "2024-03-10", wh: 23n },
+      { date: "2024-03-11", wh: 1n },
+    ]);
+  });
+
+  it("New York fall back (2024-11-03) is a 25 hour day", () => {
+    expect(run("2024-11-03T04:00:00Z", 26, "America/New_York")).toEqual([
+      { date: "2024-11-03", wh: 25n },
+      { date: "2024-11-04", wh: 1n },
+    ]);
+  });
+
+  it("Madrid spring forward (2024-03-31) is a 23 hour day", () => {
+    expect(run("2024-03-30T23:00:00Z", 24, "Europe/Madrid")).toEqual([
+      { date: "2024-03-31", wh: 23n },
+      { date: "2024-04-01", wh: 1n },
+    ]);
+  });
+
+  it("Madrid fall back (2024-10-27) is a 25 hour day", () => {
+    expect(run("2024-10-26T22:00:00Z", 26, "Europe/Madrid")).toEqual([
+      { date: "2024-10-27", wh: 25n },
+      { date: "2024-10-28", wh: 1n },
+    ]);
+  });
+});
