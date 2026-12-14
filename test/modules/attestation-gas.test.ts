@@ -92,6 +92,16 @@ describe("AttestationModule — gas estimation", () => {
       expect(gas).toBe(170000n);
     });
 
+    it("throws ConfigurationError when the original belongs to another project", async () => {
+      const ctx = createMockContext();
+      mockOriginalAttestation(ctx, { ...VALID_PARAMS, projectId: 2 });
+
+      const mod = new AttestationModule(ctx);
+      await expect(
+        mod.estimateOverwriteAttestationGas({ ...VALID_PARAMS, refUID }),
+      ).rejects.toThrow(/projectId mismatch/);
+    });
+
     it("falls back to 50_000n when revoke estimation fails", async () => {
       const ctx = createMockContext();
       mockOriginalAttestation(ctx);

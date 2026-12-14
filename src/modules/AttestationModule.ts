@@ -143,6 +143,13 @@ async function validateOverwriteParams(
   // The resolver contract enforces ReplacementPeriodMismatch on-chain, but we validate
   // here to surface a readable error message before the transaction is sent.
   const originalData = decodeAttestationData(original.data as string);
+
+  // The resolver reverts with ReplacementProjectMismatch when the projects differ.
+  if (BigInt(params.projectId) !== originalData.projectId) {
+    throw new ConfigurationError(
+      `projectId mismatch: replacement is for project ${params.projectId} but the original belongs to project ${originalData.projectId}`,
+    );
+  }
   const originalTo = computeToTimestamp(
     Number(originalData.fromTimestamp),
     originalData.readingCount,
