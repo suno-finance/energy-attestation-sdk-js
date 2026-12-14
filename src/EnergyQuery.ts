@@ -112,7 +112,9 @@ const DAY_MARGIN_SECONDS = 86_400n;
  * trie node...) into a CALL_EXCEPTION, and then writes `shortMessage`/`message` ("missing revert
  * data") and `reason` itself, so those fields prove nothing and are never read. The rule:
  *
- * 1. a pruned-state error (`pinUnavailableReason`) is never v1;
+ * 1. a pruned-state error recognised by `pinUnavailableReason` is not v1. Limit: when `data` is
+ *    truthy ethers rethrows a fresh error without `info`, so a node answering a pruned-state
+ *    message together with `data: "0x"` would be classed as v1; no major client is known to do so;
  * 2. `data === "0x"` is v1: ethers only extracts data when the node's own message matched
  *    /revert/i (anvil, hardhat);
  * 3. `data == null` is v1 only if the node's own text (`info.error.message`) contains "revert"
@@ -1001,7 +1003,7 @@ export class EnergyQuery {
    * the project's watcher flag is read at the same block. A suspended watcher is reported as
    * `report.watcherSuspended === true` plus an informational `WATCHER_SUSPENDED` issue; it
    * does not make `ok` false (suspension never alters history, so the data must still match)
-   * and `integrityAlerts` omits it. On a v1 registry (the call reverts with no data) or a
+   * and `integrityAlerts` omits it. On a v1 registry (a genuine empty revert, see `isMissingFunctionRevert`) or a
    * reader without the method, `watcherSuspended` stays `undefined`.
    *
    * @param chain - Anything exposing the registry getters; pass `sdk.read`.
