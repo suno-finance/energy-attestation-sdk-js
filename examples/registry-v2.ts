@@ -72,6 +72,7 @@ async function main(): Promise<void> {
   if (registryOwnerKey) {
     const admin = await sdkFor(registryOwnerKey);
     await admin.watchers.suspendWatcher(watcherId, "example suspension");
+    let original: unknown;
     try {
       console.log("suspended:", await admin.read.isWatcherSuspended(watcherId));
       let reverted = false;
@@ -91,13 +92,20 @@ async function main(): Promise<void> {
       if (!reverted) {
         throw new Error("createProject unexpectedly succeeded for a suspended watcher");
       }
-    } finally {
-      // Always lift the suspension, even when something above threw, so the example never leaves
-      // the watcher suspended. (If this call itself fails, unsuspend it by hand: it is the
-      // registry owner's call.)
+    } catch (error) {
+      original = error;
+    }
+    // Always lift the suspension, even when something above threw, so the example never leaves
+    // the watcher suspended. If unsuspending fails too, report that failure but keep the ORIGINAL
+    // error as the one that is thrown; unsuspend by hand then (it is the registry owner's call).
+    try {
       await admin.watchers.unsuspendWatcher(watcherId);
       console.log("suspended:", await admin.read.isWatcherSuspended(watcherId));
+    } catch (unsuspendError) {
+      console.error("FAILED to unsuspend watcher", watcherId, unsuspendError);
+      original ??= unsuspendError;
     }
+    if (original !== undefined) throw original;
   }
 }
 
