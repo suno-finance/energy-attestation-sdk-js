@@ -262,6 +262,23 @@ describe("decodeRevertData (raw revert data, e.g. from a Safe simulation)", () =
     expect(registryOnly.matchedSources).toEqual(["registry"]);
   });
 
+  it("pins the documented difference from the write path (decodeContractError)", () => {
+    const shared = registryInterface.encodeErrorResult("ProjectNotRegistered", [3n]);
+    const write = decodeContractError({ data: shared }, registryInterface, resolverInterface);
+    const raw = decodeRevertData(shared);
+    if (!(write instanceof ContractRevertError)) throw new Error("expected a ContractRevertError");
+    expect(write.matchedSources).toEqual(["registry"]);
+    expect(raw.matchedSources).toEqual(["registry", "resolver"]);
+
+    const errorData = new Interface(["error Error(string message)"]).encodeErrorResult("Error", [
+      "boom",
+    ]);
+    const writeStd = decodeContractError({ data: errorData }, registryInterface, resolverInterface);
+    expect(writeStd).toBeInstanceOf(ContractRevertError);
+    expect((writeStd as ContractRevertError).errorName).toBe("UnknownError");
+    expect(decodeRevertData(errorData).errorName).toBe("Error");
+  });
+
   it.each(["0x", "", "0x12", "nothex", "0xzzzzzzzz", "0xdeadbeef0", "0xdeadbee"])(
     "throws TypeError for %j",
     (bad) => {

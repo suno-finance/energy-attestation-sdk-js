@@ -157,7 +157,11 @@ export class ContractRevertError extends EnergySDKError {
      * errors come from EAS's `SchemaResolver` base. See `matchedSources` for every match.
      */
     public readonly source: "resolver" | "registry" | "unknown",
-    /** Every ABI that contains the selector (`[]` when none). Defaults to `[source]`. */
+    /**
+     * Only `decodeRevertData` computes every ABI that contains the selector (`[]` when none).
+     * Errors thrown by the write methods (`decodeContractError`) carry just `[source]` (`[]` for
+     * `"unknown"`), even when the selector is in both ABIs.
+     */
     public readonly matchedSources: readonly ("registry" | "resolver")[] = source === "unknown"
       ? []
       : [source],
