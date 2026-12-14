@@ -279,7 +279,7 @@ const { uid: newUid } = await sdk.attestations.overwriteAttestation({
 
 > **Important:** The replacement must cover the **exact same time period** (same `fromTimestamp` and derived `toTimestamp`). Only the readings, method, and metadata can change.
 
-The SDK pre-validates the period match by fetching the original attestation before sending the transaction, surfacing mismatches as a `ConfigurationError` without spending gas. The resolver enforces the same rules on-chain as a final guarantee.
+The SDK pre-validates the project, the period match and the "already replaced" state by fetching the original attestation before sending the transaction, surfacing mismatches as a `ConfigurationError` without spending gas. The resolver enforces the same rules on-chain as a final guarantee.
 
 ### Querying project state
 
@@ -352,6 +352,52 @@ const attesters = await query.getProjectAttesters("42", { active: true });
 ```
 
 > **Note:** `EnergyQuery` requires a deployed subgraph for the target network. Amoy is supported out of the box. For Polygon and Celo pass an explicit `subgraphUrl` once the subgraph is deployed on those networks.
+
+#### Replaced attestations: do not double count
+
+A replacement attestation supersedes the one it `replaces`, but **both stay in the subgraph**. The old one is flagged `replaced: true`. A plain `getAttestations()` returns both, so summing its `energyWh` counts the replaced period twice. Use `getActiveAttestations()` / `iterateActiveAttestations()` (they force `replaced: false`), or `filterActiveAttestations(list)` on a list you already have.
+
+```typescript
+const { items } = await query.getActiveAttestations({ projectId: "42" });
+for await (const a of query.iterateActiveAttestations({ projectId: "42" })) {
+  // only attestations that are still in force
+}
+```
+
+#### Daily snapshots are UTC days; local days from readings
+
+`getDailySnapshots` buckets energy by **UTC calendar day** (`date` is the UTC day that contains the start of each reading). A project in Colombia (UTC-5) has its local day split across two snapshots. For local calendar days, aggregate the attestation `readings` instead: reading `i` of an attestation with `n` readings starts at `fromTimestamp + i * (toTimestamp - fromTimestamp) / n` and is assigned, whole, to the local day that contains its start.
+
+```typescript
+// Convenience: fetches the active attestations of a project and aggregates them
+const { days, totalWh, unresolved } = await query.getDailyEnergy("42", {
+  timeZone: "America/Bogota",
+  dateFrom: "2025-01-01",
+  dateTo: "2025-01-31",
+});
+// days => [{ date: "2025-01-01", wh: 1250000n }, ...]  (wh is a bigint)
+
+// Or on attestations you already hold
+import { aggregateReadingsByDay } from "energy-attestation-sdk";
+const result = aggregateReadingsByDay(attestations, { timeZone: "America/Bogota" });
+```
+
+Attestations that carry energy but have no `readings` in the subgraph cannot be split into days. They are returned in `unresolved` (never spread uniformly), and their energy is not in `days`/`totalWh`. Replaced attestations are skipped unless `includeReplaced: true`.
+
+#### Checking the subgraph against the chain
+
+`checkProjectIntegrity` compares a project's subgraph data with the on-chain registry accumulators and returns a report instead of throwing:
+
+```typescript
+const report = await query.checkProjectIntegrity(sdk.read, "42");
+if (!report.ok) {
+  for (const issue of report.issues) console.warn(issue.code, issue.message);
+}
+```
+
+It checks the subgraph project total, the sum of the active attestations' `energyWh`, the sum of their `readings` and `lastToTimestamp` against the registry, and flags any attestation whose `readings` are empty (while it has energy) or do not add up to its `energyWh`. Issue codes: `PROJECT_NOT_FOUND`, `SUBGRAPH_TOTAL_MISMATCH`, `ACTIVE_ATTESTATIONS_TOTAL_MISMATCH`, `READINGS_TOTAL_MISMATCH`, `ATTESTATION_READINGS_SUM_MISMATCH`, `ATTESTATION_READINGS_EMPTY`, `LAST_TIMESTAMP_MISMATCH`. The pure variant `evaluateProjectIntegrity({ project, activeAttestations, onChain })` runs on data you already fetched.
+
+> The Graph limits `skip` to 5000, so the iterators cannot page past 5000 entities of one query. Narrow the query (by project or time range) for very large histories.
 
 ---
 
@@ -457,6 +503,8 @@ const sdk = await EnergySDK.fromSigner({
 | `network`     | `Network` | Yes      | Target network — determines the default subgraph URL                                                                |
 | `apiKey`      | `string`  | Yes\*    | Your personal API key from [The Graph Studio](https://thegraph.com/studio). Required to query the hosted subgraphs. |
 | `subgraphUrl` | `string`  | No       | Override the default subgraph URL (e.g. for self-hosted deployments)                                                |
+
+> `subgraphUrl` may be an `https://` URL, a root-relative proxy path (`/api/subgraph/<id>`) or `http://localhost`. The constructor throws `ConfigurationError` for embedded credentials (`user:pass@`), other schemes, or an `apiKey` that would be sent over plain `http` to a non-local host. Errors never contain the API key or the endpoint URL.
 
 > \* Each developer brings their own free API key. The subgraphs are shared infrastructure — you don't need to deploy your own.
 
@@ -821,23 +869,34 @@ console.log(data.fromTimestamp); // 1700000000n
 
 #### `AttestationFilters`
 
-| Field               | Type                                                                 | Default           |
-| ------------------- | -------------------------------------------------------------------- | ----------------- |
-| `first`             | `number`                                                             | `100`             |
-| `skip`              | `number`                                                             | `0`               |
-| `orderBy`           | `"fromTimestamp" \| "blockTimestamp" \| "energyWh"`                  | `"fromTimestamp"` |
-| `orderDirection`    | `"asc" \| "desc"`                                                    | `"asc"`           |
-| `projectId`         | `string`                                                             | —                 |
-| `projectIds`        | `string[]` — several projects in one query; ignored with `projectId` | —                 |
-| `attester`          | `string`                                                             | —                 |
-| `replaced`          | `boolean` — `false` returns only active attestations                 | —                 |
-| `fromTimestamp_gte` | `string` — Unix seconds                                              | —                 |
-| `fromTimestamp_lte` | `string` — Unix seconds                                              | —                 |
-| `toTimestamp_gte`   | `string` — Unix seconds                                              | —                 |
-| `toTimestamp_lte`   | `string` — Unix seconds                                              | —                 |
-| `energyTypeId`      | `string` — use `"0"` for consumer, `"1"`–`"13"` for generators       | —                 |
+| Field               | Type                                                                                                                  | Default           |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `first`             | `number`                                                                                                              | `100`             |
+| `skip`              | `number`                                                                                                              | `0`               |
+| `orderBy`           | `"fromTimestamp" \| "blockTimestamp" \| "energyWh"`                                                                   | `"fromTimestamp"` |
+| `orderDirection`    | `"asc" \| "desc"`                                                                                                     | `"asc"`           |
+| `projectId`         | `string`                                                                                                              | —                 |
+| `projectIds`        | `string[]` — several projects in one query; ignored with `projectId`                                                  | —                 |
+| `attester`          | `string`                                                                                                              | —                 |
+| `replaced`          | `boolean` — `false` returns only active attestations; omitted returns replaced and active (double counts when summed) | —                 |
+| `fromTimestamp_gte` | `string` — Unix seconds                                                                                               | —                 |
+| `fromTimestamp_lte` | `string` — Unix seconds                                                                                               | —                 |
+| `toTimestamp_gte`   | `string` — Unix seconds                                                                                               | —                 |
+| `toTimestamp_lte`   | `string` — Unix seconds                                                                                               | —                 |
+| `energyTypeId`      | `string` — use `"0"` for consumer, `"1"`–`"13"` for generators                                                        | —                 |
+
+| Method                                    | Returns                                     | Description                                                              |
+| ----------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------ |
+| `getActiveAttestations(filters)`          | `PageResult<SubgraphEnergyAttestation>`     | Same as `getAttestations` with `replaced: false` forced                  |
+| `iterateActiveAttestations(filters)`      | `AsyncGenerator<SubgraphEnergyAttestation>` | Async iterator over active attestations                                  |
+| `getDailyEnergy(projectId, options)`      | `AggregateReadingsResult`                   | Local-day energy from active readings (`timeZone`, `dateFrom`, `dateTo`) |
+| `checkProjectIntegrity(chain, projectId)` | `ProjectIntegrityReport`                    | Subgraph vs on-chain registry mismatches (`chain` = `sdk.read`)          |
+
+Standalone helpers: `aggregateReadingsByDay`, `evaluateProjectIntegrity`, `filterActiveAttestations`, `isActiveAttestation`, `readingStartTimestamp`, `timestampToDate`, `timestampToUtcDate`, `DAILY_SNAPSHOT_TIME_ZONE`.
 
 #### Daily Snapshots
+
+Days are **UTC** calendar days. See [Daily snapshots are UTC days](#daily-snapshots-are-utc-days-local-days-from-readings).
 
 | Method                           | Returns                                 | Description                                   |
 | -------------------------------- | --------------------------------------- | --------------------------------------------- |

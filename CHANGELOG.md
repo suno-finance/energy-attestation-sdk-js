@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-12-14
+
+Additive release. No breaking change.
+
+### Added
+
+- **`getActiveAttestations` / `iterateActiveAttestations`** — attestations with `replaced: false` forced, so totals do not double count replaced periods. Standalone `filterActiveAttestations` / `isActiveAttestation` for lists already in memory.
+- **`aggregateReadingsByDay` and `EnergyQuery.getDailyEnergy`** — aggregate attestation `readings` into calendar days of any IANA time zone (e.g. `America/Bogota`), using reading `i` start = `from + i * (to - from) / n`. Attestations with energy but no readings are reported in `unresolved` instead of being spread uniformly. Helpers `readingStartTimestamp`, `timestampToDate`, `timestampToUtcDate`.
+- **`EnergyQuery.checkProjectIntegrity` / `evaluateProjectIntegrity`** — compares subgraph project totals, the sum of active attestations and of their readings, and `lastToTimestamp` with the on-chain registry accumulators; flags attestations with empty or inconsistent `readings`.
+- **`DAILY_SNAPSHOT_TIME_ZONE`** and documentation: `DailyEnergySnapshot` buckets are UTC days, not local days.
+- **Replacement pre-flight** now also checks that the replacement targets the same project as the original (the resolver reverts with `ReplacementProjectMismatch`).
+
+### Security
+
+- `EnergyQuery` rejects credentials embedded in `subgraphUrl`, non-http(s) schemes, an `apiKey` sent over plain `http` to a non-local host, and API keys with whitespace or control characters. The API key and endpoint URL are redacted from error messages, and a non-JSON response yields a clear error.
+- Dev tooling updated within semver ranges and `ws` overridden for development installs: `npm audit` reports 0 vulnerabilities. The published package has no runtime dependencies.
+
+### Notes
+
+- Replacement attestations indexed by a subgraph version that did not decode `EnergyReplaced.newReadings` have `readings: []`. Use `checkProjectIntegrity` to detect them; they are fixed once the subgraph is redeployed with the readings mapping.
+
+---
+
 ## [1.2.0] - 2026-10-23
 
 ### Added
