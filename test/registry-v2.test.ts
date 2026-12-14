@@ -21,6 +21,7 @@ import {
   isMissingFunctionRevert,
   isSubgraphMissingSuspensionFields,
 } from "../src/EnergyQuery.js";
+import frozenQueries from "./fixtures/default-queries-138ed03.json";
 import { NOT_V1_ANSWERS, V1_ANSWERS, realEthersCallError } from "./helpers/rpcErrors.js";
 import { evaluateProjectIntegrity, integrityAlerts } from "../src/analytics.js";
 import { Network } from "../src/types.js";
@@ -843,6 +844,117 @@ describe("suspension opt-in on watcher and project queries", () => {
   });
 });
 
+describe("default subgraph requests stay byte-identical to 138ed03", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const q = () => new EnergyQuery({ network: Network.POLYGON });
+  const cases: [keyof typeof frozenQueries, (x: EnergyQuery) => Promise<unknown>][] = [
+    ["getWatcher", (x) => x.getWatcher("1")],
+    ["getWatchers", (x) => x.getWatchers()],
+    ["getProject", (x) => x.getProject("1")],
+    ["getProjects", (x) => x.getProjects()],
+  ];
+  it.each(cases)("%s", async (name, run) => {
+    const f = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => ({ data: { watcher: null, watchers: [], project: null, projects: [] } }),
+    });
+    vi.stubGlobal("fetch", f);
+    await run(q());
+    expect(JSON.parse(f.mock.calls[0][1].body).query).toBe(frozenQueries[name]);
+  });
+
+  it("default calls do not remap the old-subgraph error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ errors: [{ message: "Type `Watcher` has no field `suspended`" }] }),
+      }),
+    );
+    for (const [, run] of cases) {
+      const err = await run(q()).catch((e: unknown) => e);
+      expect((err as Error).message).toContain("has no field");
+      expect((err as Error).message).not.toContain("predates");
+    }
+  });
+
+  it("opted-in calls attach the original error as cause", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ errors: [{ message: "Type `Watcher` has no field `suspended`" }] }),
+      }),
+    );
+    const err = (await q()
+      .getWatchers({ includeSuspension: true })
+      .catch((e: unknown) => e)) as Error;
+    expect(err.message).toContain("predates");
+    expect((err.cause as Error).message).toContain("has no field `suspended`");
+  });
+
+  it("iterateWatchers keeps the filters on page 2", async () => {
+    const watcher = (id: string) => ({ id });
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ data: { watchers: [watcher("1"), watcher("2")] } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ data: { watchers: [watcher("3")] } }),
+      });
+    vi.stubGlobal("fetch", f);
+    const ids: string[] = [];
+    for await (const w of q().iterateWatchers({ first: 1, suspended: true })) ids.push(w.id);
+    expect(ids).toEqual(["1", "3"]);
+    expect(f.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const call of f.mock.calls) {
+      const body = JSON.parse(call[1].body);
+      expect(body.variables.where).toEqual({ suspended: true });
+      expect(body.query).toContain("suspended suspendedReason suspendedAt");
+    }
+  });
+
+  it("iterateProjects keeps includeWatcherSuspension on page 2", async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ data: { projects: [{ id: "1" }, { id: "2" }] } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ data: { projects: [{ id: "3" }] } }),
+      });
+    vi.stubGlobal("fetch", f);
+    const ids: string[] = [];
+    for await (const p of q().iterateProjects({ first: 1, includeWatcherSuspension: true })) {
+      ids.push(p.id);
+    }
+    expect(ids).toEqual(["1", "3"]);
+    expect(f.mock.calls).toHaveLength(2);
+    for (const call of f.mock.calls) {
+      expect(JSON.parse(call[1].body).query).toContain("watcher { id name suspended }");
+    }
+  });
+});
+
 describe("isSubgraphMissingSuspensionFields", () => {
   it.each([
     "Subgraph query error (GetWatcher): Type `Watcher` has no field `suspended`",
@@ -850,6 +962,10 @@ describe("isSubgraphMissingSuspensionFields", () => {
     "Type `Watcher` has no field `suspensions`",
     "Type `Watcher` has no field `pendingOwner`",
     "Type `Watcher` has no field `suspendedAt`",
+    'Cannot query field "suspended" on type "Watcher"',
+    'Cannot query field "suspensions" on type "Watcher".',
+    'Field "suspended" is not defined by type "Watcher_filter"',
+    "Unknown field `suspended` on input type Watcher_filter",
   ])("recognises %s", (m) => {
     expect(isSubgraphMissingSuspensionFields(new Error(m))).toBe(true);
   });
@@ -859,6 +975,11 @@ describe("isSubgraphMissingSuspensionFields", () => {
     "Subgraph query error: indexing error",
     "rate limit exceeded",
     "Subgraph request failed: ECONNREFUSED",
+    "indexing error in handler handleWatcherSuspended",
+    "watcher is suspended",
+    "Type `Watcher` has no field `owner`, Type `Project` failed: suspended",
+    "Type `Watcher` has no field `owner`, indexer error on suspensions",
+    "Field `owner` is not defined by type Watcher_filter, suspended",
   ])("does not recognise %s", (m) => {
     expect(isSubgraphMissingSuspensionFields(new Error(m))).toBe(false);
   });

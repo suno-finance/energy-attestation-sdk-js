@@ -104,6 +104,26 @@ type IntegritySnapshot =
 
 const DAY_MARGIN_SECONDS = 86_400n;
 
+const SUSPENSION_FIELDS = "(?:suspended|suspendedReason|suspendedAt|pendingOwner|suspensions)";
+/**
+ * The exact GraphQL error texts recognised as "this subgraph has no registry v2 suspension field".
+ * Each pattern is anchored to the phrase and to the quoted field name, with no free gap, so
+ * unrelated errors (or another error joined by ", ") never match:
+ * - graph-node: Type `Watcher` has no field `suspended`
+ * - graphql-js style: Cannot query field "suspended" on type "Watcher"
+ * - `where` filter (best effort, wording not verified against graph-node source):
+ *   Field "suspended" is not defined by type "Watcher_filter" / Unknown field `suspended` on Watcher_filter
+ */
+const MISSING_SUSPENSION_FIELD: RegExp[] = [
+  new RegExp(`\\bhas no field\\s+[\`"']${SUSPENSION_FIELDS}[\`"']`, "i"),
+  new RegExp(`\\bcannot query field\\s+[\`"']${SUSPENSION_FIELDS}[\`"']`, "i"),
+  new RegExp(
+    `\\bfield\\s+[\`"']${SUSPENSION_FIELDS}[\`"']\\s+is not defined by type\\s+[\`"']?Watcher_filter\\b`,
+    "i",
+  ),
+  new RegExp(`\\bunknown field\\s+[\`"']${SUSPENSION_FIELDS}[\`"'][^,|]*Watcher_filter\\b`, "i"),
+];
+
 /**
  * `true` when `err` is the GraphQL error a subgraph deployment WITHOUT registry v2 support
  * returns for the suspension fields (`Type \`Watcher\` has no field \`suspended\``, also for
@@ -112,12 +132,7 @@ const DAY_MARGIN_SECONDS = 86_400n;
  */
 export function isSubgraphMissingSuspensionFields(err: unknown): boolean {
   const msg = (err as { message?: unknown } | null)?.message;
-  return (
-    typeof msg === "string" &&
-    /\bno field\b[^|]*\b(suspended|suspendedReason|suspendedAt|pendingOwner|suspensions)\b/i.test(
-      msg,
-    )
-  );
+  return typeof msg === "string" && MISSING_SUSPENSION_FIELD.some((re) => re.test(msg));
 }
 
 const OLD_SUBGRAPH_MESSAGE =
@@ -410,13 +425,14 @@ export class EnergyQuery {
     id: string,
     options: { includeSuspension?: boolean } = {},
   ): Promise<SubgraphWatcherDetail | null> {
-    const suspension = options.includeSuspension ? "suspended suspendedReason suspendedAt" : "";
+    const suspension = options.includeSuspension
+      ? "\n          suspended suspendedReason suspendedAt"
+      : "";
     const run = () =>
       this.query<{ watcher: SubgraphWatcherDetail | null }>(
         `query GetWatcher($id: ID!) {
         watcher(id: $id) {
-          id
-          ${suspension}
+          id${suspension}
           name
           owner
           registered
@@ -481,8 +497,7 @@ export class EnergyQuery {
       this.query<{ watchers: SubgraphWatcher[] }>(
         `query GetWatchers($first: Int, $skip: Int, $orderBy: Watcher_orderBy, $orderDirection: OrderDirection, $where: Watcher_filter) {
         watchers(first: $first, skip: $skip, orderBy: $orderBy, orderDirection: $orderDirection, where: $where) {
-          id
-          ${includeSuspension ? "suspended suspendedReason suspendedAt" : ""}
+          id${includeSuspension ? "\n          suspended suspendedReason suspendedAt" : ""}
           name
           owner
           registered
@@ -620,7 +635,7 @@ export class EnergyQuery {
           attestationCount
           createdAt
           createdAtBlock
-          watcher { id name ${withSuspension ? "suspended" : ""} }
+          watcher { id name${withSuspension ? " suspended" : ""} }
           energyType { id name }
         }
       }`,
@@ -665,7 +680,7 @@ export class EnergyQuery {
           attestationCount
           createdAt
           createdAtBlock
-          watcher { id name ${includeWatcherSuspension ? "suspended" : ""} }
+          watcher { id name${includeWatcherSuspension ? " suspended" : ""} }
           energyType { id name }
         }
       }`,
