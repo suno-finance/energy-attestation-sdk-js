@@ -16,10 +16,9 @@ First release with **EnergyRegistry v2** support (the registry upgrade behind th
 Everything that worked in 1.2.0 still works against a v1 registry, with these exceptions and behavior changes:
 
 - **Stricter `EnergyQuery` configuration checks** (from the unpublished 1.3.0): the constructor now throws `ConfigurationError` for `subgraphUrl` with embedded credentials, a non-http(s) absolute scheme, an `apiKey` that would travel over plain `http://` to a public host, or an `apiKey` with whitespace or control characters (details under **Changed**).
-- **Query errors no longer carry the raw `cause`** and have the key and URL redacted (best effort); a safe `error.code` is kept.
+- **Query errors no longer carry the raw transport/provider error as `cause`** (the SDK throws its own error with the key and URL redacted, best effort); a safe `error.code` is kept.
 - **v2 semantics of two existing calls** (signatures unchanged): `transferWatcherOwnership` and `transferEnergyTypeAdmin` only _propose_ on a v2 registry; the proposed address must call the new accept helper. On v1 they still transfer in one step.
 - **Wider unions**: `IntegrityIssueCode` (new `WATCHER_SUSPENDED`, `SUBGRAPH_INDEXING_ERRORS`, `PINNED_READ_UNAVAILABLE`) and `ContractErrorCode` (11 new entries) gain members, so exhaustive `switch`/`never` checks over them need the new cases. (`IntegrityIssueCode` itself is new in this release; the warning applies to code written against the unpublished 1.3.0 only.)
-- **`EnergyRevoked` is removed from `ENERGY_REGISTRY_ABI`** (it was never emitted).
 - New helpers that did not exist in 1.2.0 (`aggregateReadingsByDay`, `getDailyEnergy`, `checkProjectIntegrity`, `evaluateProjectIntegrity`, `integrityAlerts`, `UnresolvedAttestation`, the active-attestation helpers) have nothing to migrate from. Note for anyone who consumed the unpublished 1.3.0 from source: `UnresolvedAttestation.energyWh` is `string | null` (handle `null`, which only occurs for input passed without `energyWh`) and its period fields are required.
 - `checkProjectIntegrity(sdk.read, ...)` on a v1 registry behind a Nethermind-style node ("VM execution error.", data "revert") throws the raw ethers `CALL_EXCEPTION` instead of reporting `watcherSuspended: undefined`; pass a reader without `isWatcherSuspended` (README, "Integrity monitor", item 9).
 
@@ -55,11 +54,11 @@ Everything that worked in 1.2.0 still works against a v1 registry, with these ex
 - `getActiveAttestations`, `getDailyEnergy` and the other per-project queries are documented as **not** filtered by suspension: suspension never alters history, and protocol-wide figures (computed by the subgraph, not on-chain) are what exclude suspended watchers.
 
 - **Behavior change: stricter `EnergyQuery` configuration checks.** The constructor now throws `ConfigurationError` when (a) `subgraphUrl` embeds credentials (`user:pass@`), (b) `subgraphUrl` is an absolute URL with a scheme other than http(s) (scheme-relative `//host` and backslash forms such as `/\\host` are checked as potentially plain http, after the same normalization as the WHATWG URL parser: leading/trailing control characters and spaces and embedded tab/CR/LF are removed first), or (c) an `apiKey` would be sent over plain `http://` to a **public** host, or the key contains whitespace or control characters. 1.2.0 accepted all of these. Plain `http` with an `apiKey` is still accepted for loopback (`127.0.0.0/8`, `::1`, `localhost`, `*.localhost`, `0.0.0.0`), RFC1918 ranges, single-label hostnames (docker service names) and `host.docker.internal`. Relative and other non-absolute strings are accepted as before.
-- Request errors no longer carry the raw `cause` (it can embed the URL or key), but keep a safe error code (`ECONNREFUSED`, `ETIMEDOUT`, `UND_ERR_*`, `ABORTED`) in the message and as `error.code`; the message has the key and endpoint redacted on a best-effort basis (raw, percent-encoded, normalized and case-insensitive forms). A non-JSON response yields a clear error.
+- Request errors no longer attach the raw transport/provider error as `cause` (it can embed the URL or key); the SDK's own redacted error is thrown instead, but keep a safe error code (`ECONNREFUSED`, `ETIMEDOUT`, `UND_ERR_*`, `ABORTED`) in the message and as `error.code`; the message has the key and endpoint redacted on a best-effort basis (raw, percent-encoded, normalized and case-insensitive forms). A non-JSON response yields a clear error.
 
 ### Removed
 
-- The `EnergyRevoked` event from the registry ABI (it was never emitted by any registry version) and from the tests.
+- The `EnergyRevoked` event from the SDK's registry ABI (it was never emitted by any registry version). `ENERGY_REGISTRY_ABI` itself is new in this release (see Added), so nothing exported in 1.2.0 changes.
 
 ### Fixed
 
