@@ -43,14 +43,12 @@ export interface UnresolvedAttestation {
   reason: UnresolvedReason;
   /**
    * Start of the attestation's period (Unix seconds as a string), so a consumer can spread it.
-   * Optional in the type for compatibility with 1.3.x objects; always set by this library.
    */
-  fromTimestamp?: string;
+  fromTimestamp: string;
   /**
-   * Exclusive end of the attestation's period (Unix seconds as a string). Optional in the type,
-   * always set by this library.
+   * Exclusive end of the attestation's period (Unix seconds as a string).
    */
-  toTimestamp?: string;
+  toTimestamp: string;
 }
 
 /**
@@ -201,7 +199,8 @@ export function timestampToDate(timestamp: bigint | number | string, timeZone = 
 /**
  * Validates and echoes `energyWh` of an attestation that is about to be reported as unresolved.
  * Returns `null` when unknown (missing/null). Throws `ConfigurationError` for a malformed value;
- * the empty string is malformed (JS `BigInt("")` would silently be 0). Valid values are echoed
+ * the empty string, a whitespace-only string and a negative value are malformed (JS `BigInt("")`
+ * would silently be 0). Valid values are echoed
  * exactly as given.
  */
 function unresolvedEnergy(attestation: {
@@ -212,7 +211,9 @@ function unresolvedEnergy(attestation: {
   if (value === undefined || value === null) return null;
   try {
     if (typeof value === "string" && value.trim() === "") throw new Error("empty");
-    return { wh: BigInt(value), echo: String(value) };
+    const wh = BigInt(value);
+    if (wh < 0n) throw new Error("negative");
+    return { wh, echo: String(value) };
   } catch {
     throw new ConfigurationError(
       `attestation ${attestation.id}: energyWh is not an integer (${JSON.stringify(value)})`,
@@ -248,7 +249,7 @@ export function validateAggregateOptions(options: {
  * `energyWh` is only read for attestations that end up in `unresolved`; valid readings with a
  * malformed `energyWh` aggregate fine. With no readings, an attestation whose `energyWh` is
  * missing/null is reported as `empty_readings` with `energyWh: null` (unknown, not zero); one
- * with a known `energyWh` of 0 is not reported. `""` is malformed. `energyWh` is echoed as given.
+ * with a known `energyWh` of 0 is not reported. `""`, whitespace-only and negative values are malformed. `energyWh` is echoed as given.
  *
  * Replaced attestations are skipped unless `includeReplaced` is set. An
  * attestation with energy but no `readings` cannot be resolved and is reported

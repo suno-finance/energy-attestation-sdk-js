@@ -169,6 +169,28 @@ describe("aggregateReadingsByDay", () => {
     ]);
   });
 
+  it("reports an inverted period with a known energyWh as given, not 0", () => {
+    const r = aggregateReadingsByDay([
+      att({ id: "k", toTimestamp: String(JAN1_BOGOTA), energyWh: "500" }),
+    ]);
+    expect(r.unresolved).toEqual([
+      {
+        id: "k",
+        energyWh: "500",
+        reason: "invalid_period",
+        fromTimestamp: String(JAN1_BOGOTA),
+        toTimestamp: String(JAN1_BOGOTA),
+      },
+    ]);
+  });
+
+  it("does not parse readings of an invalid-period attestation (no throw)", () => {
+    const r = aggregateReadingsByDay([
+      att({ id: "bad", toTimestamp: String(JAN1_BOGOTA), readings: ["x1", "y"] }),
+    ]);
+    expect(r.unresolved.map((u) => [u.id, u.reason])).toEqual([["bad", "invalid_period"]]);
+  });
+
   it("echoes a known energyWh exactly as given", () => {
     const r = aggregateReadingsByDay([att({ id: "e", readings: [], energyWh: " 0500 " })]);
     expect(r.unresolved[0]?.energyWh).toBe(" 0500 ");
@@ -185,6 +207,15 @@ describe("aggregateReadingsByDay", () => {
     expect(call(att({ id: "y", readings: ["1", "x1", "3"] }))).toThrow(
       /attestation y: readings\[1\] is not an integer/,
     );
+  });
+
+  it("treats whitespace-only and negative energyWh as malformed in both unresolved branches", () => {
+    const call = (a: ReturnType<typeof att>) => () => aggregateReadingsByDay([a]);
+    const inverted = { toTimestamp: String(JAN1_BOGOTA) };
+    expect(call(att({ id: "w", readings: [], energyWh: "  " }))).toThrow(ConfigurationError);
+    expect(call(att({ id: "w", ...inverted, energyWh: "  " }))).toThrow(ConfigurationError);
+    expect(call(att({ id: "n", readings: [], energyWh: "-5" }))).toThrow(ConfigurationError);
+    expect(call(att({ id: "n", ...inverted, energyWh: "-5" }))).toThrow(ConfigurationError);
   });
 
   it("does not parse energyWh when the readings are valid and resolvable", () => {
