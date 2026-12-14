@@ -4,6 +4,8 @@ import {
   aggregateReadingsByDay,
   evaluateProjectIntegrity,
   localDayStart,
+  dayStartUtc,
+  pinnedUnavailableMessage,
   type IntegrityIssue,
   type AggregateReadingsResult,
   type OnChainTotalsReader,
@@ -46,11 +48,37 @@ function errorCode(err: unknown): string | undefined {
 /** Blocks to step back when a read pinned to the subgraph head is unavailable. */
 const PIN_RETRY_BLOCKS = 10;
 
-const PINNED_UNAVAILABLE_ISSUE: IntegrityIssue = {
-  code: "PINNED_READ_UNAVAILABLE",
-  message:
-    "reads pinned to a common block were unavailable; the comparison is un-pinned and a mismatch may be a race",
-};
+/** Errors that mean "state/data at that block is not available", as opposed to a real failure. */
+const PIN_UNAVAILABLE_PATTERNS: RegExp[] = [
+  /missing trie node/i,
+  /header not found/i,
+  /block(?: number)? \S* ?not found/i,
+  /state (?:at block \S+ )?is (?:not available|pruned)/i,
+  /historical state .{0,60}(?:not available|pruned)/i,
+  /\bpruned\b/i,
+  /has only indexed up to block/i,
+  /indexer .{0,40}behind/i,
+  /not yet available/i,
+];
+
+/** Returns a short controlled reason when `err` means a pinned block is unavailable, else undefined. */
+function pinUnavailableReason(err: unknown): string | undefined {
+  const texts: string[] = [];
+  let e: unknown = err;
+  for (let i = 0; i < 3 && e; i++) {
+    const msg = (e as { message?: unknown }).message;
+    if (typeof msg === "string") texts.push(msg);
+    const info = (e as { info?: { error?: { message?: unknown } } }).info?.error?.message;
+    if (typeof info === "string") texts.push(info);
+    e = (e as { cause?: unknown }).cause;
+  }
+  const hay = texts.join(" | ");
+  for (const re of PIN_UNAVAILABLE_PATTERNS) {
+    const m = re.exec(hay);
+    if (m) return m[0].slice(0, 60);
+  }
+  return undefined;
+}
 
 type IntegritySnapshot =
   | { project: null }
@@ -62,21 +90,17 @@ type IntegritySnapshot =
 
 const DAY_MARGIN_SECONDS = 86_400n;
 
-/** Unix seconds of `YYYY-MM-DD` 00:00 UTC. Rejects impossible dates such as 2026-02-30. */
-function dayStartUtc(date: string): bigint {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
-  const d = new Date(ms);
-  if (
-    !m ||
-    Number.isNaN(ms) ||
-    d.getUTCFullYear() !== Number(m[1]) ||
-    d.getUTCMonth() !== Number(m[2]) - 1 ||
-    d.getUTCDate() !== Number(m[3])
-  ) {
-    throw new ConfigurationError(`invalid date "${date}", expected a real YYYY-MM-DD date`);
-  }
-  return BigInt(ms / 1000);
+/**
+ * What the WHATWG URL parser does first: strip leading/trailing C0 controls and
+ * spaces and remove every ASCII tab, CR and LF, so " //evil.com" or "/\t/evil.com"
+ * cannot hide a scheme-relative URL from the checks.
+ */
+function normalizeLikeWhatwg(input: string): string {
+  let start = 0;
+  let end = input.length;
+  while (start < end && input.charCodeAt(start) <= 0x20) start++;
+  while (end > start && input.charCodeAt(end - 1) <= 0x20) end--;
+  return input.slice(start, end).replace(/[\t\r\n]/g, "");
 }
 
 /** Loopback, RFC1918, single-label (docker service) and host.docker.internal hosts. */
@@ -104,10 +128,11 @@ function isLocalOrPrivateHost(rawHostname: string): boolean {
 function validateSubgraphUrl(url: string, apiKey: string | undefined): void {
   // `//host`, `/\host`, `\\host`... are scheme-relative: the page decides http or https, so
   // check them as plain http (the worst case) for the apiKey rule.
-  const schemeRelative = /^[/\\]{2}/.test(url);
+  const normalized = normalizeLikeWhatwg(url);
+  const schemeRelative = /^[/\\]{2}/.test(normalized);
   let parsed: URL;
   try {
-    parsed = new URL(schemeRelative ? `http:${url.replace(/\\/g, "/")}` : url);
+    parsed = new URL(schemeRelative ? `http:${normalized.replace(/\\/g, "/")}` : normalized);
   } catch {
     return; // not absolute (e.g. "/api/x" or "api/x"): resolved by fetch against the page origin
   }
@@ -836,12 +861,19 @@ export class EnergyQuery {
    * same block `N`. A subgraph that is behind the chain head is therefore fine.
    * The report carries `subgraphBlock` and `hasIndexingErrors`.
    *
-   * Pinned reads can fail (non-archive RPC "missing trie node" / "header not
-   * found", a gateway indexer below `N`). It then retries once at `N - 10`,
-   * and if that fails too reads un-pinned. An un-pinned report has
-   * `inconclusive: true` and a `PINNED_READ_UNAVAILABLE` issue: mismatches in
-   * it may be a race, so alert on `!ok && !inconclusive` only. If even the
-   * un-pinned reads throw, that error is rethrown (the services are down).
+   * Pinned reads can fail in a recognised way (non-archive RPC "missing trie
+   * node" / "header not found" / "block not found" / pruned state, a gateway
+   * indexer "has only indexed up to block"). It then retries once at `N - 10`,
+   * and if that fails too reads un-pinned. Any other error (timeouts, 429,
+   * GraphQL errors, un-pinned failures) is rethrown.
+   *
+   * An un-pinned report has `inconclusive: true` and an informational
+   * `PINNED_READ_UNAVAILABLE` issue (message includes the reason). Alert rule:
+   * use `integrityAlerts(report)`: it always includes `PROJECT_NOT_FOUND`,
+   * `SUBGRAPH_INDEXING_ERRORS` and per-attestation readings issues, includes the
+   * subgraph-vs-chain value mismatches only when `!inconclusive`, and never
+   * `PINNED_READ_UNAVAILABLE`. Also alert if `inconclusive` persists for N
+   * consecutive runs.
    *
    * Checks the subgraph project total, the sum of the active attestations'
    * `energyWh`, the sum of their `readings` and `lastToTimestamp` against the
@@ -864,13 +896,18 @@ export class EnergyQuery {
     let block: number | undefined = head;
     let snapshot: IntegritySnapshot;
     let inconclusive = false;
+    let reason: string | undefined;
     try {
       snapshot = await this.integritySnapshot(chain, projectId, head);
-    } catch {
+    } catch (err) {
+      reason = pinUnavailableReason(err);
+      if (!reason) throw err; // timeouts, 429, GraphQL errors...: not a pinning problem
       try {
         block = Math.max(1, head - PIN_RETRY_BLOCKS);
         snapshot = await this.integritySnapshot(chain, projectId, block);
-      } catch {
+      } catch (err2) {
+        reason = pinUnavailableReason(err2);
+        if (!reason) throw err2;
         block = undefined;
         inconclusive = true;
         snapshot = await this.integritySnapshot(chain, projectId, undefined);
@@ -887,7 +924,12 @@ export class EnergyQuery {
           message: "the subgraph reports indexing errors",
         });
       }
-      if (inconclusive) issues.push(PINNED_UNAVAILABLE_ISSUE);
+      if (inconclusive) {
+        issues.push({
+          code: "PINNED_READ_UNAVAILABLE",
+          message: pinnedUnavailableMessage(reason),
+        });
+      }
       return {
         projectId,
         ok: false,
@@ -913,6 +955,7 @@ export class EnergyQuery {
       subgraphBlock: block,
       hasIndexingErrors,
       inconclusive,
+      inconclusiveReason: reason,
     });
   }
 

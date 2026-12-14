@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { EnergyQuery } from "../src/EnergyQuery.js";
+import { integrityAlerts } from "../src/analytics.js";
 import { ConfigurationError } from "../src/errors.js";
 import { Network } from "../src/types.js";
 
@@ -192,6 +193,98 @@ describe("EnergyQuery replacement-aware helpers", () => {
       );
       const report = await q().checkProjectIntegrity(c, "25");
       expect(report).toMatchObject({ inconclusive: true, ok: true });
+    });
+
+    it("rethrows unrecognised pinned chain errors (timeout, 429) without falling back", async () => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockRejectedValue(new Error("request timeout"));
+      await expect(q().checkProjectIntegrity(c, "25")).rejects.toThrow("request timeout");
+      expect(c.getTotalGeneratedEnergy).toHaveBeenCalledTimes(1);
+    });
+
+    function stubPinnedSubgraphFailure(message: string) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((_u: string, init: { body: string }) => {
+          const body = JSON.parse(init.body);
+          if (body.query.includes("_meta")) {
+            return Promise.resolve(
+              respond({ data: { _meta: { block: { number: 1234 }, hasIndexingErrors: false } } }),
+            );
+          }
+          if (body.variables.block) {
+            return Promise.resolve(respond({ errors: [{ message }] }));
+          }
+          const isProject = body.query.includes("GetProject(");
+          return Promise.resolve(
+            respond({
+              data: isProject
+                ? { project: { ...projectRowForFallback } }
+                : { energyAttestations: [attestation("a", false, ["7", "9"], "16")] },
+            }),
+          );
+        }),
+      );
+    }
+    const projectRowForFallback = {
+      id: "25",
+      name: "p",
+      registered: true,
+      totalGeneratedWh: "16",
+      totalConsumedWh: "0",
+      lastToTimestamp: TO,
+      metadataURI: null,
+      attestationCount: 1,
+      createdAt: "1",
+      createdAtBlock: "1",
+      watcher: { id: "1", name: "w" },
+      energyType: { id: "1", name: "solar_pv" },
+    };
+
+    it("falls back when the pinned subgraph query reports an indexer behind the block", async () => {
+      stubPinnedSubgraphFailure(
+        "Failed to decode `block.number` value: `subgraph has only indexed up to block number 1200`",
+      );
+      const report = await q().checkProjectIntegrity(chain(16n), "25");
+      expect(report.inconclusive).toBe(true);
+      const issue = report.issues.find((i) => i.code === "PINNED_READ_UNAVAILABLE");
+      expect(issue?.message).toContain("has only indexed up to block");
+    });
+
+    it("rethrows an unrecognised pinned subgraph error", async () => {
+      stubPinnedSubgraphFailure("store error: connection reset");
+      await expect(q().checkProjectIntegrity(chain(16n), "25")).rejects.toThrow(/connection reset/);
+    });
+
+    it("keeps indexing errors and missing project alertable when inconclusive", async () => {
+      stubSubgraph([], null, true);
+      const c = chain(0n);
+      c.getTotalGeneratedEnergy.mockRejectedValue(new Error("missing trie node"));
+      // project is null so no chain read happens: still pinned and conclusive
+      const r1 = await q().checkProjectIntegrity(c, "999");
+      expect(integrityAlerts(r1).map((i) => i.code)).toEqual([
+        "PROJECT_NOT_FOUND",
+        "SUBGRAPH_INDEXING_ERRORS",
+      ]);
+    });
+
+    it("integrityAlerts drops value mismatches only when inconclusive", async () => {
+      stubSubgraph(["7", "9"], { ...projectRowForFallback, totalGeneratedWh: "1" }, true);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockImplementation((_id: bigint, tag?: number) =>
+        tag === undefined ? Promise.resolve(16n) : Promise.reject(new Error("header not found")),
+      );
+      const inconclusive = await q().checkProjectIntegrity(c, "25");
+      expect(inconclusive.inconclusive).toBe(true);
+      expect(integrityAlerts(inconclusive).map((i) => i.code)).toEqual([
+        "SUBGRAPH_INDEXING_ERRORS",
+      ]);
+      expect(inconclusive.issues.map((i) => i.code)).toContain("SUBGRAPH_TOTAL_MISMATCH");
+
+      stubSubgraph(["7", "9"], { ...projectRowForFallback, totalGeneratedWh: "1" }, false);
+      const conclusive = await q().checkProjectIntegrity(chain(16n), "25");
+      expect(integrityAlerts(conclusive).map((i) => i.code)).toContain("SUBGRAPH_TOTAL_MISMATCH");
     });
 
     it("rethrows when even un-pinned reads fail", async () => {
@@ -400,6 +493,15 @@ describe("EnergyQuery credential hygiene", () => {
     expect(mk("//example.com/g", "k")).toThrow(ConfigurationError);
     expect(mk("/\\example.com/g", "k")).toThrow(ConfigurationError);
     expect(mk("\\\\example.com/g", "k")).toThrow(ConfigurationError);
+    for (const sneaky of [
+      " //evil.com/g",
+      "/\t/evil.com/g",
+      "\n//evil.com/g",
+      "/\r\n/evil.com/g",
+    ]) {
+      expect(mk(sneaky, "k")).toThrow(ConfigurationError);
+    }
+    expect(mk(" //u:p@evil.com/g")).toThrow(ConfigurationError);
     expect(mk("//graph-node:8000/g", "k")).not.toThrow();
     expect(mk("//10.0.0.5/g", "k")).not.toThrow();
     expect(mk("//example.com/g")).not.toThrow(); // no key to leak

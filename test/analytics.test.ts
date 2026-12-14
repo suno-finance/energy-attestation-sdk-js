@@ -272,6 +272,11 @@ describe("aggregateReadingsByDay across DST transitions", () => {
 
 describe("localDayStart", () => {
   const t = (iso: string) => BigInt(Date.parse(iso) / 1000);
+  it("rejects impossible dates", () => {
+    expect(() => localDayStart("2026-02-30", "America/Bogota")).toThrow(ConfigurationError);
+    expect(() => localDayStart("2026-13-01")).toThrow(ConfigurationError);
+  });
+
   it("finds local midnight across DST and offsets", () => {
     expect(localDayStart("2024-01-03", "America/Bogota")).toBe(t("2024-01-03T05:00:00Z"));
     expect(localDayStart("2024-03-10", "America/New_York")).toBe(t("2024-03-10T05:00:00Z"));

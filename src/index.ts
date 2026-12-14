@@ -48,6 +48,7 @@ export {
   localDayStart,
   aggregateReadingsByDay,
   evaluateProjectIntegrity,
+  integrityAlerts,
 } from "./analytics.js";
 export type {
   ReadingsAttestation,

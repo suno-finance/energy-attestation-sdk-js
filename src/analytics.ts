@@ -96,15 +96,30 @@ export function timestampToUtcDate(timestamp: bigint | number | string): string 
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** Unix seconds of `YYYY-MM-DD` 00:00 UTC. Rejects impossible dates such as 2026-02-30. */
+export function dayStartUtc(date: string): bigint {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
+  const d = new Date(ms);
+  if (
+    !m ||
+    Number.isNaN(ms) ||
+    d.getUTCFullYear() !== Number(m[1]) ||
+    d.getUTCMonth() !== Number(m[2]) - 1 ||
+    d.getUTCDate() !== Number(m[3])
+  ) {
+    throw new ConfigurationError(`invalid date "${date}", expected a real YYYY-MM-DD date`);
+  }
+  return BigInt(ms / 1000);
+}
+
 /**
  * Unix seconds of the first instant of the local calendar day `date`
  * (`YYYY-MM-DD`) in an IANA time zone. DST-safe (binary search on the zone's
  * own date formatting).
  */
 export function localDayStart(date: string, timeZone = "UTC"): bigint {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  if (!m) throw new ConfigurationError(`invalid date "${date}", expected YYYY-MM-DD`);
-  const guess = BigInt(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 1000);
+  const guess = dayStartUtc(date);
   let lo = guess - 15n * 3600n; // surely before the local midnight (offsets are within +-14h)
   let hi = guess + 15n * 3600n; // surely on or after it
   // invariant: timestampToDate(lo) < date <= timestampToDate(hi)
@@ -291,10 +306,39 @@ export interface ProjectIntegrityReport {
   hasIndexingErrors?: boolean;
   /**
    * `true` when the reads could not be pinned to one block: mismatches may be a
-   * race, so do not alert on them. `ok` ignores the informational
-   * `PINNED_READ_UNAVAILABLE` issue; alert on `!ok && !inconclusive`.
+   * race. `ok` ignores the informational `PINNED_READ_UNAVAILABLE` issue. Use
+   * `integrityAlerts(report)` to decide what to alert on.
    */
   inconclusive?: boolean;
+}
+
+/** Message of the informational `PINNED_READ_UNAVAILABLE` issue. */
+export function pinnedUnavailableMessage(reason?: string): string {
+  return `reads pinned to a common block were unavailable${reason ? ` (${reason})` : ""}; value mismatches could not be verified at one block and may be a race`;
+}
+
+/** Value comparisons that are unreliable when the reads were not pinned to one block. */
+const VALUE_MISMATCH_CODES: ReadonlySet<IntegrityIssueCode> = new Set([
+  "SUBGRAPH_TOTAL_MISMATCH",
+  "ACTIVE_ATTESTATIONS_TOTAL_MISMATCH",
+  "READINGS_TOTAL_MISMATCH",
+  "LAST_TIMESTAMP_MISMATCH",
+]);
+
+/**
+ * The issues a monitor should alert on:
+ * - always: `PROJECT_NOT_FOUND`, `SUBGRAPH_INDEXING_ERRORS` and the per-attestation
+ *   `ATTESTATION_READINGS_*` issues (they do not depend on a block-consistent read);
+ * - the subgraph-vs-chain value mismatches only when the report is not `inconclusive`;
+ * - never `PINNED_READ_UNAVAILABLE` (informational). Alert separately if
+ *   `inconclusive` persists for N consecutive runs.
+ */
+export function integrityAlerts(report: ProjectIntegrityReport): IntegrityIssue[] {
+  return report.issues.filter((i) => {
+    if (i.code === "PINNED_READ_UNAVAILABLE") return false;
+    if (report.inconclusive && VALUE_MISMATCH_CODES.has(i.code)) return false;
+    return true;
+  });
 }
 
 /** Inputs of {@link evaluateProjectIntegrity}; all already fetched. */
@@ -317,6 +361,8 @@ export interface ProjectIntegrityInput {
   hasIndexingErrors?: boolean;
   /** Set when the comparison could not be pinned to a common block. */
   inconclusive?: boolean;
+  /** Redacted reason the pinned read was unavailable, shown in the `PINNED_READ_UNAVAILABLE` message. */
+  inconclusiveReason?: string;
 }
 
 /**
@@ -406,8 +452,7 @@ export function evaluateProjectIntegrity(input: ProjectIntegrityInput): ProjectI
   if (input.inconclusive) {
     issues.push({
       code: "PINNED_READ_UNAVAILABLE",
-      message:
-        "reads pinned to a common block were unavailable; the comparison is un-pinned and a mismatch may be a race",
+      message: pinnedUnavailableMessage(input.inconclusiveReason),
     });
   }
 
