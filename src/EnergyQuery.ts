@@ -71,7 +71,7 @@ const PIN_UNAVAILABLE_PATTERNS: [RegExp, string][] = [
   [/\bblock (?:#\d+|0x[0-9a-f]+|\d+) (?:has been |is )?pruned\b/i, "pruned state"],
   [/\bhas only indexed up to block\b/i, "indexer behind"],
   [/\bdata for block number \d+ is therefore not yet available\b/i, "indexer behind"],
-  [/\bindexer (?:is |fell |is running )?behind\b/i, "indexer behind"],
+  [/\bindexer (?:is |fell |is running )?behind\b(?!\s+on\b)/i, "indexer behind"],
 ];
 
 /** Returns a fixed label when `err` means a pinned block is unavailable, else undefined. */
@@ -875,11 +875,13 @@ export class EnergyQuery {
    *
    * Pinned reads can fail in a recognised way, and only then it retries once
    * at `N - 10` and, if that fails too, reads un-pinned. Recognised errors:
-   * RPC `missing trie node`, `header not found`, `unknown block`, `block ... not
+   * RPC `missing trie node`, `header not found`, `unknown block`, `block N not
    * found`, `does not have access to archive state`, `no state available for
-   * block`, `historical state ... not available/pruned`, `state at block ... pruned`;
+   * block`, `historical state ... not available/unavailable/pruned`, `state at
+   * block X (is|has been) pruned|not available`, `block N (is|has been) pruned`;
    * subgraph `has only indexed up to block`, `data for block number N is
-   * therefore not yet available`, `indexer (is) behind`. Any other error
+   * therefore not yet available`, `indexer (is|fell|is running) behind` (not
+   * followed by `on ...`). Any other error
    * (timeouts, 429, GraphQL errors, un-pinned failures) is rethrown. The
    * `PINNED_READ_UNAVAILABLE` message carries a fixed label for the reason,
    * never the error text (it may embed an RPC URL or key).

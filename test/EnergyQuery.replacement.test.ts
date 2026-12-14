@@ -302,6 +302,8 @@ describe("EnergyQuery replacement-aware helpers", () => {
       "the indexer is not behind",
       "Indexer allocation closed; you are behind on payments",
       "unknown block explorer",
+      "the indexer is behind on payments",
+      "Indexer fell behind on fee payments",
     ])("does not treat %j as a pin problem", async (message) => {
       stubSubgraph(["7", "9"]);
       const c = chain(16n);
