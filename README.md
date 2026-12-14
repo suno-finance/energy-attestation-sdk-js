@@ -532,13 +532,23 @@ for (const issue of integrityAlerts(report)) {
 **3. The reader interface** (`blockTag` pins a read to a block; the optional last method is what makes the check suspension-aware):
 
 ```typescript
-type BlockTag = number | bigint | string;
-
 interface OnChainTotalsReader {
-  getTotalGeneratedEnergy(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint>;
-  getTotalConsumedEnergy(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint>;
-  getProjectLastTimestamp(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint>;
-  isWatcherSuspended?(watcherId: number | bigint, blockTag?: BlockTag): Promise<boolean>;
+  getTotalGeneratedEnergy(
+    projectId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<bigint>;
+  getTotalConsumedEnergy(
+    projectId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<bigint>;
+  getProjectLastTimestamp(
+    projectId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<bigint>;
+  isWatcherSuspended?(
+    watcherId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<boolean>;
 }
 ```
 
@@ -1529,7 +1539,7 @@ Both accept an optional `AttesterFilters` with `{ first?, skip?, active? }`.
 
 #### Subgraph entity shapes
 
-Exactly what the SDK types expose (these declarations are compiled against the package by `npm run check:docs`, so they cannot drift). BigInt-like values are decimal `string`s; timestamps are Unix seconds as strings; `id` of a watcher or project is its numeric id as a string. A page is `PageResult<T>`.
+Exactly what the SDK types expose (each declaration below is asserted strictly identical to the exported type by `npm run check:docs`: same fields, optionality and types; the comments inside are not checked). BigInt-like values are decimal `string`s; timestamps are Unix seconds as strings; `id` of a watcher or project is its numeric id as a string. A page is `PageResult<T>`.
 
 ```typescript
 interface PageResult<T> {

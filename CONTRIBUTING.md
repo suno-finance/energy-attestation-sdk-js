@@ -168,7 +168,7 @@ describe("MyModule", () => {
 
 - **One concern per PR** — bug fix, feature, or refactor. Not all three.
 - **Update the changelog** — describe your change under the topmost section of `CHANGELOG.md`; if the latest version is already released, add a `## [Unreleased]` section above it.
-- **Update docs** — if you add or change a public method, update the API Reference table in `README.md`. Every ` ```typescript ` block of the README is type-checked against the source by `npm run check:docs` (part of `npm run typecheck` and CI): keep snippets compiling, and put `<!-- docs:skip -->` on the line before a fence only for pseudo-code. A documented `interface X` whose name is an exported type must match it exactly.
+- **Update docs** — if you add or change a public method, update the API Reference table in `README.md`. Every ` ```typescript ` block of the README is compiled against the source by `npm run check:docs` (part of `npm run typecheck` and CI), and every top-level `interface` / `type` declared in a block must be an exported type and is asserted strictly identical to it (so a documented type that is not exported fails the check). Prose, tables and comments are not checked. Put `<!-- docs:skip <reason> -->` on the line before a fence only for pseudo-code, with a reason.
 - **Tests required** — PRs without tests for new behavior will not be merged.
 - The CI must pass (lint + typecheck + tests + build) before review.
 

@@ -12,13 +12,20 @@
  *  - a few ambient fixtures (`sdk`, `watcherId`, `receipt`, `window.ethereum`, ...) stand in for
  *    values a reader would have; they are declared in globals.d.ts below. A snippet that declares
  *    the same name itself simply shadows the fixture;
- *  - `interface X { ... }` blocks whose name is a type exported by the package are additionally
- *    asserted to be mutually assignable with the real type, so a documented shape cannot drift;
- *  - put `<!-- docs:skip -->` on the line before a fence to exclude a block (pseudo-code only).
+ *  - every top-level `interface X` / `type X` declared in a block must be a type exported by the
+ *    package, and is asserted to be IDENTICAL to it (strict type equality: same fields, same
+ *    optionality, same types; generics are instantiated with a probe type). A documented
+ *    declaration whose name is not exported fails the check, so nothing is silently unchecked;
+ *  - put `<!-- docs:skip <reason> -->` on the line before a fence to exclude a whole block; the
+ *    reason is mandatory.
+ *
+ * What this guarantees: snippets compile against the current source, and documented declarations
+ * of exported types equal them. It does NOT check prose, tables, or comments inside snippets.
  *
  * Errors are reported as README.md:<line>.
  */
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,7 +56,12 @@ for (let i = 0; i < lines.length; i++) {
   if (!open) continue;
   let prev = i - 1;
   while (prev >= 0 && lines[prev].trim() === "") prev--;
-  const skip = prev >= 0 && lines[prev].trim() === "<!-- docs:skip -->";
+  const skipMatch = prev >= 0 ? /^<!-- docs:skip (\S.*?) -->$/.exec(lines[prev].trim()) : null;
+  if (prev >= 0 && /^<!-- docs:skip\s*-->$/.test(lines[prev].trim())) {
+    console.error(`README.md:${prev + 1}: docs:skip needs a reason: <!-- docs:skip <reason> -->`);
+    process.exit(1);
+  }
+  const skip = skipMatch !== null;
   let j = i + 1;
   while (j < lines.length && !/^```\s*$/.test(lines[j])) j++;
   if (!skip) blocks.push({ startLine: i + 2, code: lines.slice(i + 1, j).join("\n") });
@@ -115,39 +127,67 @@ writeFileSync(
   ),
 );
 
+const failures = [];
 const files = new Map(); // file name -> block
 blocks.forEach((b, n) => {
   const name = `snippet-${String(n + 1).padStart(3, "0")}.ts`;
   let code = `export {};\n${b.code}\n`;
-  const asserts = [];
-  // non-generic `interface X ... {` and `type X = ...` whose name is exported by the package
-  for (const m of b.code.matchAll(/^(?:interface|type)\s+(\w+)(?!\w|<)/gm)) {
-    if (exported.has(m[1])) asserts.push(m[1]);
+  const asserts = []; // { name, args }
+  // Top-level declarations only (column 0), generic or not.
+  for (const m of b.code.matchAll(
+    /^(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+(\w+)(<[^>{=]*>)?/gm,
+  )) {
+    const declLine = b.startLine + b.code.slice(0, m.index).split("\n").length - 1;
+    if (!exported.has(m[1])) {
+      failures.push(
+        `README.md:${declLine}: documented \`${m[1]}\` is not exported from src/index.ts, so it cannot be checked: export it, or drop it from the snippet`,
+      );
+      continue;
+    }
+    const arity = m[2] ? m[2].split(",").length : 0;
+    asserts.push({ name: m[1], args: arity ? `<${Array(arity).fill("__Probe").join(", ")}>` : "" });
   }
   const assertLines = new Map(); // generated line number -> documented type name
   if (asserts.length > 0) {
     code += `import type * as __Real from "energy-attestation-sdk";\n`;
-    code += `type __Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;\n`;
+    code += `type __Probe = { readonly __probe: unique symbol };\n`;
+    code += `type __Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;\n`;
     for (const a of asserts) {
-      code += `export const __same_${a}: __Same<${a}, __Real.${a}> = true;\n`;
-      assertLines.set(code.split("\n").length - 1, a);
+      code += `export const __same_${a.name}: __Eq<${a.name}${a.args}, __Real.${a.name}${a.args}> = true;\n`;
+      assertLines.set(code.split("\n").length - 1, a.name);
     }
   }
   writeFileSync(join(outDir, name), code);
   files.set(name, { ...b, assertLines });
 });
-
-let output = "";
-try {
-  execFileSync(join(root, "node_modules", ".bin", "tsc"), ["-p", join(outDir, "tsconfig.json")], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-} catch (e) {
-  output = `${e.stdout ?? ""}${e.stderr ?? ""}`;
+if (failures.length > 0) {
+  console.error(failures.join("\n"));
+  console.error("\nREADME snippets: unchecked documented types (see above).");
+  process.exit(1);
 }
 
-if (!output.trim()) {
+// Run the real tsc with the current node: no .bin shim, so it works on every platform, and any
+// failure to START it is a failure of this check (never a silent pass).
+let tsc;
+try {
+  tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
+} catch (e) {
+  console.error(
+    `README snippets: cannot resolve typescript/bin/tsc (${e.message}); is it installed?`,
+  );
+  process.exit(1);
+}
+const run = spawnSync(process.execPath, [tsc, "-p", join(outDir, "tsconfig.json")], {
+  encoding: "utf8",
+});
+if (run.error || run.signal || run.status === null) {
+  console.error(
+    `README snippets: could not run tsc (${run.error?.message ?? `signal ${run.signal ?? "none"}`})`,
+  );
+  process.exit(1);
+}
+const output = `${run.stdout ?? ""}${run.stderr ?? ""}`;
+if (run.status === 0) {
   console.log(`README snippets: ${blocks.length} typescript blocks type-check.`);
   process.exit(0);
 }
@@ -172,6 +212,8 @@ for (const raw of output.split("\n")) {
     out.push(raw);
   }
 }
-console.error(out.join("\n"));
+console.error(
+  out.length > 0 ? out.join("\n") : `tsc exited with status ${run.status} and no output`,
+);
 console.error(`\nREADME snippets: type errors above (${blocks.length} blocks checked).`);
 process.exit(1);

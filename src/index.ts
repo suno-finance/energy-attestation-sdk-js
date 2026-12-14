@@ -22,6 +22,7 @@ export type {
   Project,
   AttestationRecord,
   ProjectContext,
+  TxFeeConfig,
   ProjectStats,
   WatcherStats,
 } from "./types.js";
@@ -91,6 +92,8 @@ export type {
   SubgraphWatcher,
   SubgraphWatcherDetail,
   SubgraphProjectSummary,
+  SubgraphWatcherAttesterSummary,
+  SubgraphOwnershipTransferSummary,
   SubgraphProject,
   SubgraphEnergyAttestation,
   SubgraphDailySnapshot,
