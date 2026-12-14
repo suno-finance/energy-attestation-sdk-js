@@ -249,7 +249,7 @@ describe("EnergyQuery replacement-aware helpers", () => {
       const report = await q().checkProjectIntegrity(chain(16n), "25");
       expect(report.inconclusive).toBe(true);
       const issue = report.issues.find((i) => i.code === "PINNED_READ_UNAVAILABLE");
-      expect(issue?.message).toContain("has only indexed up to block");
+      expect(issue?.message).toContain("indexer behind");
     });
 
     it("rethrows an unrecognised pinned subgraph error", async () => {
@@ -285,6 +285,51 @@ describe("EnergyQuery replacement-aware helpers", () => {
       stubSubgraph(["7", "9"], { ...projectRowForFallback, totalGeneratedWh: "1" }, false);
       const conclusive = await q().checkProjectIntegrity(chain(16n), "25");
       expect(integrityAlerts(conclusive).map((i) => i.code)).toContain("SUBGRAPH_TOTAL_MISMATCH");
+    });
+
+    it.each([
+      "rate limit window not yet available",
+      "subgraph deployment not yet available",
+      "entity was pruned",
+      "wallet not found",
+    ])("does not treat %j as a pin problem", async (message) => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockRejectedValue(new Error(message));
+      await expect(q().checkProjectIntegrity(c, "25")).rejects.toThrow(message);
+      expect(c.getTotalGeneratedEnergy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      "does not have access to archive state",
+      "unknown block",
+      "block 0x4d2 not found",
+      "historical state is not available",
+      "Failed: data for block number 1234 is therefore not yet available",
+    ])("recognises %j as a pin problem", async (message) => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockImplementation((_id: bigint, tag?: number) =>
+        tag === undefined ? Promise.resolve(16n) : Promise.reject(new Error(message)),
+      );
+      const report = await q().checkProjectIntegrity(c, "25");
+      expect(report.inconclusive).toBe(true);
+    });
+
+    it("never copies error text (RPC URL, key) into the PINNED_READ_UNAVAILABLE message", async () => {
+      stubSubgraph(["7", "9"]);
+      const c = chain(16n);
+      c.getTotalGeneratedEnergy.mockImplementation((_id: bigint, tag?: number) =>
+        tag === undefined
+          ? Promise.resolve(16n)
+          : Promise.reject(
+              new Error("missing trie node at https://rpc.x/v2/SECRETKEY (path state)"),
+            ),
+      );
+      const report = await q().checkProjectIntegrity(c, "25");
+      const issue = report.issues.find((i) => i.code === "PINNED_READ_UNAVAILABLE");
+      expect(issue?.message).toContain("missing trie node");
+      expect(issue?.message).not.toMatch(/SECRETKEY|rpc\.x/);
     });
 
     it("rethrows when even un-pinned reads fail", async () => {

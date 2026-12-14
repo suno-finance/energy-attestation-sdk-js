@@ -361,7 +361,7 @@ export interface ProjectIntegrityInput {
   hasIndexingErrors?: boolean;
   /** Set when the comparison could not be pinned to a common block. */
   inconclusive?: boolean;
-  /** Redacted reason the pinned read was unavailable, shown in the `PINNED_READ_UNAVAILABLE` message. */
+  /** Fixed label (never matched error text) of why the pinned read was unavailable, e.g. `missing trie node`. */
   inconclusiveReason?: string;
 }
 

@@ -48,20 +48,25 @@ function errorCode(err: unknown): string | undefined {
 /** Blocks to step back when a read pinned to the subgraph head is unavailable. */
 const PIN_RETRY_BLOCKS = 10;
 
-/** Errors that mean "state/data at that block is not available", as opposed to a real failure. */
-const PIN_UNAVAILABLE_PATTERNS: RegExp[] = [
-  /missing trie node/i,
-  /header not found/i,
-  /block(?: number)? \S* ?not found/i,
-  /state (?:at block \S+ )?is (?:not available|pruned)/i,
-  /historical state .{0,60}(?:not available|pruned)/i,
-  /\bpruned\b/i,
-  /has only indexed up to block/i,
-  /indexer .{0,40}behind/i,
-  /not yet available/i,
+/**
+ * Errors that mean "state/data at that block is not available", as opposed to a
+ * real failure. Each pattern maps to a FIXED label: matched text is never
+ * returned, because it can carry an RPC URL or key.
+ */
+const PIN_UNAVAILABLE_PATTERNS: [RegExp, string][] = [
+  [/missing trie node/i, "missing trie node"],
+  [/header not found/i, "header not found"],
+  [/\bunknown block\b/i, "block not found"],
+  [/\bblock(?: number)? (?:0x[0-9a-f]+ |\d+ )?(?:is )?not found/i, "block not found"],
+  [/does not have access to archive state/i, "archive state unavailable"],
+  [/(?:state|history)[^|]{0,40}is (?:not available|pruned)/i, "pruned state"],
+  [/(?:state|block|history)[^|]{0,30}\bpruned\b/i, "pruned state"],
+  [/has only indexed up to block/i, "indexer behind"],
+  [/data for block number \d+ is therefore not yet available/i, "indexer behind"],
+  [/indexer[^|]{0,40}behind/i, "indexer behind"],
 ];
 
-/** Returns a short controlled reason when `err` means a pinned block is unavailable, else undefined. */
+/** Returns a fixed label when `err` means a pinned block is unavailable, else undefined. */
 function pinUnavailableReason(err: unknown): string | undefined {
   const texts: string[] = [];
   let e: unknown = err;
@@ -73,9 +78,8 @@ function pinUnavailableReason(err: unknown): string | undefined {
     e = (e as { cause?: unknown }).cause;
   }
   const hay = texts.join(" | ");
-  for (const re of PIN_UNAVAILABLE_PATTERNS) {
-    const m = re.exec(hay);
-    if (m) return m[0].slice(0, 60);
+  for (const [re, label] of PIN_UNAVAILABLE_PATTERNS) {
+    if (re.test(hay)) return label;
   }
   return undefined;
 }
