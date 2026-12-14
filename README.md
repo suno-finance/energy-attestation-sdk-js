@@ -131,7 +131,7 @@ npm install energy-attestation-sdk ethers
 
 | SDK version     | Registry implementation behind the proxy                                         | Status                                                                                                                                                                                                                                                           |
 | --------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1.4.0**       | **v2** (`feat/registry-v2`, see the core repo's `docs/UPGRADE-v2.md`)            | Full: every v2 function, event and error is exposed                                                                                                                                                                                                              |
+| **1.4.0**       | **v2** (`feat/registry-v2`, see the core repo's `docs/UPGRADE-v2.md`)            | Full: every non-owner-only v2 function, every event and every error is exposed                                                                                                                                                                                   |
 | 1.4.0           | v1 (the implementation deployed on Polygon, Celo and Amoy before the v2 upgrade) | Everything that existed in 1.3.0 works. The v2-only calls fail (table below)                                                                                                                                                                                     |
 | 1.3.x and older | v2                                                                               | Reads, `attest`, `overwriteAttestation` keep working, but `transferWatcherOwnership` / `transferEnergyTypeAdmin` only **propose** (no accept helper), the new errors decode as `UnknownError`, and their ABI still lists `EnergyRevoked`, which is never emitted |
 
@@ -148,7 +148,7 @@ What happens on a **v1** proxy (before the owner runs `upgradeToAndCall`):
 | `EnergyQuery.checkProjectIntegrity`                                                                                                                       | Works; `report.watcherSuspended` is `undefined`                                                                          |
 | `EnergyQuery.getWatcherSuspension`                                                                                                                        | Needs a subgraph deployment with v2 support, independent of the registry version                                         |
 
-To detect the version at runtime: `sdk.read.isWatcherSuspended(1)` resolves on v2 and throws `CALL_EXCEPTION` on v1.
+To detect the version at runtime: `sdk.read.isWatcherSuspended(1)` resolves on v2; on v1 it throws a `CALL_EXCEPTION` whose message says the call reverted (execution reverted, no data). Treat only that as "v1": the same `CALL_EXCEPTION` code also wraps RPC failures (rate limit, missing trie node, header not found), which mean "unknown", not "v1".
 
 ### Graph API key
 
@@ -476,6 +476,19 @@ console.log(await newOwnerSdk.read.getPendingWatcherOwner(watcherId)); // 0x000.
 
 The energy type admin role works the same way: `energyTypes.transferEnergyTypeAdmin(newAdmin)` proposes, `newAdminSdk.energyTypes.acceptEnergyTypeAdmin()` accepts, `read.getPendingEnergyTypeAdmin()` shows the proposal. With a Safe as the new owner, the Safe must execute the accept call itself (for example from the Safe Transaction Builder with the `acceptWatcherOwnership(uint64)` calldata); the SDK needs an ethers signer, so use it from an EOA-owned watcher or encode the call with `ENERGY_REGISTRY_ABI`.
 
+**Safe / multisig calldata.** The SDK signs with an ethers signer. When the registry owner or the new watcher owner is a Safe, encode the call and send it from the Safe to the registry proxy (Transaction Builder, `value` 0):
+
+```typescript
+import { Interface } from "ethers";
+import { ENERGY_REGISTRY_ABI } from "energy-attestation-sdk";
+
+const registry = new Interface(ENERGY_REGISTRY_ABI);
+registry.encodeFunctionData("acceptWatcherOwnership", [watcherId]);
+registry.encodeFunctionData("acceptEnergyTypeAdmin", []);
+registry.encodeFunctionData("suspendWatcher", [watcherId, "reason"]);
+registry.encodeFunctionData("unsuspendWatcher", [watcherId]);
+```
+
 **Suspension (registry owner only).** The signer must be `sdk.read.getOwner()`.
 
 ```typescript
@@ -484,7 +497,8 @@ console.log(await ownerSdk.read.isWatcherSuspended(watcherId)); // true
 
 // While suspended: attest / createProject / transferProject (from or to it) revert with
 // WatcherIsSuspended. Replacements (overwriteAttestation), attester management and metadata still work.
-// History and per-project / per-watcher totals are never altered.
+// History is never deleted and suspension itself changes no total, but replacements stay allowed,
+// so per-project / per-watcher totals can still change while suspended.
 
 await ownerSdk.watchers.unsuspendWatcher(watcherId);
 ```

@@ -73,6 +73,9 @@ export class EnergyTypeModule {
   /**
    * Step 2 of 2 (registry v2+): the proposed admin accepts the energy type admin role.
    * The SDK's signer must be the address passed to `transferEnergyTypeAdmin`.
+   * Safe / multisig owner: the SDK needs an ethers signer, so for a Safe encode the call and
+   * send it to the registry proxy from the Safe (Transaction Builder, `value` 0):
+   * `new Interface(ENERGY_REGISTRY_ABI).encodeFunctionData("acceptEnergyTypeAdmin", [])`.
    * Emits `EnergyTypeAdminTransferred` and clears the pending proposal.
    *
    * @returns The transaction hash.

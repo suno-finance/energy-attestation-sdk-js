@@ -41,8 +41,15 @@ async function main(): Promise<void> {
   // Detect the registry version: isWatcherSuspended exists only on v2.
   try {
     await oldOwner.read.isWatcherSuspended(watcherId);
-  } catch {
-    throw new Error("This registry is still v1: the v2 calls below do not exist yet");
+  } catch (error) {
+    // Only a genuine revert means v1; RPC failures (rate limit, pruned state) are "unknown".
+    const text = String((error as { shortMessage?: unknown }).shortMessage ?? error);
+    if ((error as { code?: string }).code === "CALL_EXCEPTION" && /revert/i.test(text)) {
+      throw new Error("This registry is still v1: the v2 calls below do not exist yet", {
+        cause: error,
+      });
+    }
+    throw error;
   }
 
   // Step 1: propose. Ownership does not move yet.

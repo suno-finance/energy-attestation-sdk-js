@@ -58,6 +58,9 @@ export class WatcherModule {
   /**
    * Step 2 of 2 (registry v2+): the proposed owner accepts ownership of a watcher.
    * The SDK's signer must be the address passed to `transferWatcherOwnership`.
+   * Safe / multisig owner: the SDK needs an ethers signer, so for a Safe encode the call and
+   * send it to the registry proxy from the Safe (Transaction Builder, `value` 0):
+   * `new Interface(ENERGY_REGISTRY_ABI).encodeFunctionData("acceptWatcherOwnership", [watcherId])`.
    * Emits `WatcherOwnershipTransferred` and clears the pending proposal.
    *
    * @param watcherId - The numeric ID of the watcher to accept.
@@ -75,11 +78,16 @@ export class WatcherModule {
 
   /**
    * Suspends a watcher (registry v2+). **Registry owner only** (the `owner()` of the registry
-   * proxy, typically a multisig): the SDK signer must be that account.
+   * proxy): the SDK signer must be that account.
+   * Safe / multisig owner: the SDK needs an ethers signer, so for a Safe encode the call and
+   * send it to the registry proxy from the Safe (Transaction Builder, `value` 0):
+   * `new Interface(ENERGY_REGISTRY_ABI).encodeFunctionData("suspendWatcher", [watcherId, reason])`.
    *
    * While suspended the watcher cannot record new attestations, register projects, or have
    * projects transferred from/to it; replacements, attester management and metadata stay
-   * allowed. History and per-project/per-watcher totals are never altered. There is no
+   * allowed. History is never deleted or altered and suspension itself does not touch
+   * any total, but replacements stay allowed, so per-project/per-watcher totals can still change
+   * while suspended. There is no
    * protocol-wide accumulator on-chain: indexers exclude suspended watchers from protocol-wide
    * figures. Emits `WatcherSuspended(watcherId, reason)`.
    *
@@ -99,6 +107,9 @@ export class WatcherModule {
 
   /**
    * Lifts a watcher's suspension (registry v2+). **Registry owner only.**
+   * Safe / multisig owner: the SDK needs an ethers signer, so for a Safe encode the call and
+   * send it to the registry proxy from the Safe (Transaction Builder, `value` 0):
+   * `new Interface(ENERGY_REGISTRY_ABI).encodeFunctionData("unsuspendWatcher", [watcherId])`.
    * Emits `WatcherUnsuspended(watcherId)`.
    *
    * @param watcherId - The suspended watcher.

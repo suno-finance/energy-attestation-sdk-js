@@ -27,6 +27,8 @@ Additive release: adapts the SDK to **EnergyRegistry v2** (the registry upgrade 
 - `registerEnergyType` and `transferProject`/`createProject` JSDoc document the new v2 reverts (`EnergyTypeAlreadyRegistered`, `WatcherIsSuspended`).
 - `getActiveAttestations`, `getDailyEnergy` and the other per-project queries are documented as **not** filtered by suspension: suspension never alters history, and protocol-wide figures (computed by the subgraph, not on-chain) are what exclude suspended watchers.
 
+- Heads-up: `IntegrityIssueCode` (new `WATCHER_SUSPENDED`) and `ContractErrorCode` (11 new entries) are wider unions, so consumers with exhaustive `switch`/`never` checks over them must add the new cases.
+
 ### Removed
 
 - The `EnergyRevoked` event from the registry ABI (it was never emitted by any registry version) and from the tests.

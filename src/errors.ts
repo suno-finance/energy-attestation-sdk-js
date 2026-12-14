@@ -79,7 +79,7 @@ type ErrorArgs = Record<string, unknown>;
  */
 const CONTRACT_ERROR_DESCRIPTIONS: Record<string, (a: ErrorArgs) => string> = {
   WatcherIsSuspended: (a) =>
-    `Watcher ${a.watcherId} is suspended by the registry owner: new attestations, project registration and project transfers from/to it are blocked until it is unsuspended (replacements are still allowed). Ask the registry owner.`,
+    `Watcher ${a.watcherId} is suspended by the registry owner: new attestations, project registration and project transfers from/to it are blocked until it is unsuspended (replacements are still allowed). Ask the registry owner (if you were suspending it, it already is).`,
   WatcherNotSuspended: (a) =>
     `Watcher ${a.watcherId} is not suspended, so it cannot be unsuspended.`,
   UnauthorizedPendingWatcherOwner: (a) =>

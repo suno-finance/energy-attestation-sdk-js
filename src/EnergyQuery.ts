@@ -507,6 +507,7 @@ export class EnergyQuery {
       ) {
         throw new Error(
           "this subgraph deployment predates registry v2 suspension fields (Watcher.suspended); use a deployment with registry v2 support",
+          { cause: err },
         );
       }
       throw err;
