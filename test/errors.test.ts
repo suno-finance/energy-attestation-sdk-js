@@ -7,6 +7,7 @@ import {
   ContractErrorCode,
   decodeContractError,
 } from "../src/errors.js";
+import { decodeRevertData } from "../src/revertData.js";
 import {
   registryInterface,
   resolverInterface,
@@ -197,5 +198,36 @@ describe("ContractErrorCode", () => {
     const result = decodeContractError({ data }, registryInterface, resolverInterface);
     const err = result as ContractRevertError;
     expect(err.errorName).toBe(ContractErrorCode.ProjectNotRegistered);
+  });
+});
+
+describe("decodeRevertData (raw revert data, e.g. from a Safe simulation)", () => {
+  it("decodes a registry error with its arguments", () => {
+    const data = registryInterface.encodeErrorResult("WatcherIsSuspended", [7n]);
+    const err = decodeRevertData(data);
+    expect(err).toBeInstanceOf(ContractRevertError);
+    expect(err.errorName).toBe("WatcherIsSuspended");
+    expect(err.errorArgs).toEqual({ watcherId: "7" });
+    expect(err.source).toBe("registry");
+    expect(err.rawData).toBe(data);
+    expect(err.description).toMatch(/suspended/);
+  });
+
+  it("decodes a resolver-only error", () => {
+    const data = resolverInterface.encodeErrorResult("InvalidMethod", []);
+    const err = decodeRevertData(data);
+    expect(err.errorName).toBe("InvalidMethod");
+    expect(err.source).toBe("resolver");
+  });
+
+  it("returns UnknownError for an unknown selector", () => {
+    const err = decodeRevertData("0xdeadbeef");
+    expect(err.errorName).toBe("UnknownError");
+    expect(err.source).toBe("unknown");
+    expect(err.rawData).toBe("0xdeadbeef");
+  });
+
+  it.each(["0x", "", "0x12", "nothex", "0xzzzzzzzz"])("throws TypeError for %j", (bad) => {
+    expect(() => decodeRevertData(bad)).toThrow(TypeError);
   });
 });

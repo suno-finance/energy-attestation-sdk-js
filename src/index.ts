@@ -40,6 +40,8 @@ export {
 export type { ContractErrorCode as ContractErrorCodeType } from "./errors.js";
 
 export { ENERGY_REGISTRY_ABI } from "./abi/EnergyRegistry.js";
+export { ENERGY_ATTESTATION_RESOLVER_ABI } from "./abi/EnergyAttestationResolver.js";
+export { decodeRevertData } from "./revertData.js";
 export { decodeRegistryEvent } from "./registryEvents.js";
 export type { RawLog, DecodedRegistryEvent, RegistryV2Events } from "./registryEvents.js";
 

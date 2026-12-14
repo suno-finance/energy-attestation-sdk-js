@@ -1072,7 +1072,7 @@ export class EnergyQuery {
    * never the error text (it may embed an RPC URL or key).
    *
    * An un-pinned report has `inconclusive: true` and an informational
-   * `PINNED_READ_UNAVAILABLE` issue (message includes the reason). Alert rule:
+   * `PINNED_READ_UNAVAILABLE` issue (its message carries a fixed label for the reason). Alert rule:
    * use `integrityAlerts(report)`: it always includes `PROJECT_NOT_FOUND`,
    * `SUBGRAPH_INDEXING_ERRORS` and per-attestation readings issues, includes the
    * subgraph-vs-chain value mismatches only when `!inconclusive`, and never

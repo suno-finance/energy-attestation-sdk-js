@@ -37,7 +37,7 @@ export interface UnresolvedAttestation {
   id: string;
   /**
    * The attestation's `energyWh` echoed exactly as given, or `null` when the input had none
-   * (unknown energy: it is NOT zero). Before 1.4.0 this was always a string.
+   * (unknown energy: it is NOT zero).
    */
   energyWh: string | null;
   reason: UnresolvedReason;
