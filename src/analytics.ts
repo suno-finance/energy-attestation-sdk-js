@@ -251,6 +251,15 @@ export interface OnChainTotalsReader {
     projectId: number | bigint,
     blockTag?: number | bigint | string,
   ): Promise<bigint>;
+  /**
+   * Optional (registry v2+). When present, `checkProjectIntegrity` reads the project's
+   * watcher suspension flag and reports it. A reader without it, or a v1 registry on which
+   * the call reverts with no data, simply leaves `watcherSuspended` undefined.
+   */
+  isWatcherSuspended?(
+    watcherId: number | bigint,
+    blockTag?: number | bigint | string,
+  ): Promise<boolean>;
 }
 
 export type IntegrityIssueCode =
@@ -274,7 +283,20 @@ export type IntegrityIssueCode =
    * Informational: reads pinned to one block failed and the comparison ran
    * un-pinned (`inconclusive`), so a mismatch may be a race. Does not make `ok` false.
    */
-  | "PINNED_READ_UNAVAILABLE";
+  | "PINNED_READ_UNAVAILABLE"
+  /**
+   * Informational (registry v2+): the project's watcher is suspended by the registry owner.
+   * New attestations are blocked and indexers exclude the watcher from protocol-wide
+   * figures; the project's own data and totals are unchanged and still compared. Does not
+   * make `ok` false and is not returned by `integrityAlerts`; read `report.watcherSuspended`.
+   */
+  | "WATCHER_SUSPENDED";
+
+/** Informational codes: never make `ok` false and never alert. */
+const INFORMATIONAL_CODES: ReadonlySet<IntegrityIssueCode> = new Set([
+  "PINNED_READ_UNAVAILABLE",
+  "WATCHER_SUSPENDED",
+]);
 
 export interface IntegrityIssue {
   code: IntegrityIssueCode;
@@ -310,6 +332,12 @@ export interface ProjectIntegrityReport {
    * `integrityAlerts(report)` to decide what to alert on.
    */
   inconclusive?: boolean;
+  /**
+   * `true` when the project's watcher is suspended at the compared block (registry v2+),
+   * `false` when it is not, `undefined` when unknown (the reader has no
+   * `isWatcherSuspended`, the registry is v1, or the project was not found).
+   */
+  watcherSuspended?: boolean;
 }
 
 /** Message of the informational `PINNED_READ_UNAVAILABLE` issue. */
@@ -330,12 +358,13 @@ const VALUE_MISMATCH_CODES: ReadonlySet<IntegrityIssueCode> = new Set([
  * - always: `PROJECT_NOT_FOUND`, `SUBGRAPH_INDEXING_ERRORS` and the per-attestation
  *   `ATTESTATION_READINGS_*` issues (they do not depend on a block-consistent read);
  * - the subgraph-vs-chain value mismatches only when the report is not `inconclusive`;
- * - never `PINNED_READ_UNAVAILABLE` (informational). Alert separately if
- *   `inconclusive` persists for N consecutive runs.
+ * - never the informational `PINNED_READ_UNAVAILABLE` and `WATCHER_SUSPENDED`. Alert
+ *   separately if `inconclusive` persists for N consecutive runs; a suspension is visible
+ *   in `report.watcherSuspended`.
  */
 export function integrityAlerts(report: ProjectIntegrityReport): IntegrityIssue[] {
   return report.issues.filter((i) => {
-    if (i.code === "PINNED_READ_UNAVAILABLE") return false;
+    if (INFORMATIONAL_CODES.has(i.code)) return false;
     if (report.inconclusive && VALUE_MISMATCH_CODES.has(i.code)) return false;
     return true;
   });
@@ -363,6 +392,10 @@ export interface ProjectIntegrityInput {
   inconclusive?: boolean;
   /** Fixed label (never matched error text) of why the pinned read was unavailable, e.g. `missing trie node`. */
   inconclusiveReason?: string;
+  /** Suspension flag of the project's watcher (registry v2+); `undefined` when unknown. */
+  watcherSuspended?: boolean;
+  /** Watcher id, used only in the `WATCHER_SUSPENDED` message. */
+  watcherId?: string;
 }
 
 /**
@@ -456,9 +489,17 @@ export function evaluateProjectIntegrity(input: ProjectIntegrityInput): ProjectI
     });
   }
 
+  if (input.watcherSuspended) {
+    issues.push({
+      code: "WATCHER_SUSPENDED",
+      message: `watcher${input.watcherId === undefined ? "" : ` ${input.watcherId}`} is suspended by the registry owner: no new attestations, and indexers exclude it from protocol-wide figures; this project's own data is unchanged`,
+    });
+  }
+
   return {
     projectId: project.id,
-    ok: issues.every((i) => i.code === "PINNED_READ_UNAVAILABLE"),
+    ok: issues.every((i) => INFORMATIONAL_CODES.has(i.code)),
+    watcherSuspended: input.watcherSuspended,
     inconclusive: input.inconclusive,
     subgraphBlock: input.subgraphBlock,
     hasIndexingErrors: input.hasIndexingErrors,

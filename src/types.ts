@@ -143,6 +143,24 @@ export interface Project {
   name: string;
 }
 
+/** Registry v2 per-attestation record, see `sdk.read.getAttestationRecord`. */
+export interface AttestationRecord {
+  /** Exclusive end of the attested period (Unix seconds, UTC). `0n` when there is no record. */
+  toTimestamp: bigint;
+  /** Total energy of the attestation in Wh (sum of its readings). `0n` when there is no record. */
+  energyWh: bigint;
+  /** `true` when the registry holds a record (v2 attestation); `false` for unknown or pre-v2 UIDs. */
+  exists: boolean;
+}
+
+/** Registry v2 project lookup, see `sdk.read.getProjectContext`. */
+export interface ProjectContext {
+  registered: boolean;
+  watcherId: bigint;
+  /** 0 = consumer; 1-255 = generator of that energy type. */
+  energyType: number;
+}
+
 export interface ProjectStats {
   project: Project;
   totalGenerated: bigint;

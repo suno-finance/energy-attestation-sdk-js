@@ -16,6 +16,8 @@ export type {
   CreateProjectResult,
   Watcher,
   Project,
+  AttestationRecord,
+  ProjectContext,
   ProjectStats,
   WatcherStats,
 } from "./types.js";
@@ -28,8 +30,13 @@ export {
   ContractRevertError,
   TransactionError,
   ContractErrorCode,
+  describeContractError,
 } from "./errors.js";
 export type { ContractErrorCode as ContractErrorCodeType } from "./errors.js";
+
+export { ENERGY_REGISTRY_ABI } from "./abi/EnergyRegistry.js";
+export { decodeRegistryEvent } from "./registryEvents.js";
+export type { RawLog, DecodedRegistryEvent, RegistryV2Events } from "./registryEvents.js";
 
 export {
   encodeAttestationData,
@@ -82,6 +89,8 @@ export type {
   SubgraphProjectAttester,
   SubgraphWatcherAttester,
   SubgraphWatcherOwnershipTransfer,
+  SubgraphWatcherSuspensionEpisode,
+  SubgraphWatcherSuspension,
   WatcherFilters,
   ProjectFilters,
   AttestationFilters,

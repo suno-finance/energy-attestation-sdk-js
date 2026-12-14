@@ -23,6 +23,7 @@ import type {
   SubgraphProjectAttester,
   SubgraphWatcherAttester,
   SubgraphWatcherOwnershipTransfer,
+  SubgraphWatcherSuspension,
   WatcherFilters,
   ProjectFilters,
   AttestationFilters,
@@ -98,9 +99,24 @@ type IntegritySnapshot =
       project: SubgraphProject;
       activeAttestations: SubgraphEnergyAttestation[];
       onChain: { totalGenerated: bigint; totalConsumed: bigint; lastTimestamp: bigint };
+      watcherSuspended: boolean | undefined;
     };
 
 const DAY_MARGIN_SECONDS = 86_400n;
+
+/**
+ * `true` for an ethers CALL_EXCEPTION that carries no revert data: what a v1 registry proxy
+ * returns for a function it does not have (`isWatcherSuspended`). Anything else (transport
+ * errors, pruned-state errors) is NOT this and must propagate so the block-pinning logic sees it.
+ */
+function isMissingFunctionRevert(err: unknown): boolean {
+  const e = err as { code?: string; data?: string | null } | null;
+  return (
+    !!e &&
+    e.code === "CALL_EXCEPTION" &&
+    (e.data === undefined || e.data === null || e.data === "0x")
+  );
+}
 
 /**
  * What the WHATWG URL parser does first: strip leading/trailing C0 controls and
@@ -434,6 +450,44 @@ export class EnergyQuery {
     }
   }
 
+  /**
+   * Returns a watcher's suspension state, every suspension episode and its pending owner
+   * proposal, or `null` if the watcher is not indexed.
+   *
+   * Requires a subgraph deployment with registry v2 support (fields `Watcher.suspended`,
+   * `suspendedReason`, `suspendedAt`, `pendingOwner`, `suspensions`). Older deployments reject
+   * the query with a GraphQL error ("has no field `suspended`"), which is rethrown as is.
+   * For the live on-chain flag use `sdk.read.isWatcherSuspended`.
+   *
+   * Protocol-wide totals in the subgraph (`getProtocol`, `getEnergyTypes`) exclude suspended
+   * watchers; every per-watcher, per-project and per-attestation figure keeps its value.
+   */
+  async getWatcherSuspension(watcherId: string): Promise<SubgraphWatcherSuspension | null> {
+    const data = await this.query<{ watcher: SubgraphWatcherSuspension | null }>(
+      `query GetWatcherSuspension($id: ID!) {
+        watcher(id: $id) {
+          id
+          suspended
+          suspendedReason
+          suspendedAt
+          pendingOwner
+          suspensions(orderBy: suspendedAt, orderDirection: asc, first: 100) {
+            id
+            reason
+            suspendedAt
+            suspendedAtBlock
+            suspendedTxHash
+            unsuspendedAt
+            unsuspendedAtBlock
+            unsuspendedTxHash
+          }
+        }
+      }`,
+      { id: watcherId },
+    );
+    return data.watcher;
+  }
+
   /** Returns the full ownership transfer history for a watcher. */
   async getWatcherOwnershipHistory(watcherId: string): Promise<SubgraphWatcherOwnershipTransfer[]> {
     const data = await this.query<{
@@ -680,6 +734,11 @@ export class EnergyQuery {
   /**
    * Returns only **active** attestations (`replaced: false`).
    *
+   * Suspension: a watcher suspension (registry v2) never alters or hides history, and this
+   * method does not filter by it: a suspended watcher's projects return their attestations
+   * as usual. To know whether the project's watcher is suspended call
+   * `sdk.read.isWatcherSuspended(watcherId)`; `checkProjectIntegrity` reports it.
+   *
    * A replacement supersedes the attestation it `replaces`; both stay indexed.
    * Summing a list that contains both counts the period twice, so any energy
    * total built from attestations should use this method (or filter with
@@ -811,6 +870,11 @@ export class EnergyQuery {
    * Unlike `getDailySnapshots`, whose days are UTC days, this returns local
    * calendar days, e.g. `timeZone: "America/Bogota"`.
    *
+   * Per-project figures only: a suspended watcher (registry v2) keeps its history, and the
+   * result is NOT filtered by suspension. Protocol-wide figures are not computed here; the
+   * contract has no global accumulator and indexers are expected to exclude suspended
+   * watchers from theirs.
+   *
    * With `dateFrom`/`dateTo` only the attestations overlapping that window
    * (plus a one day margin for time zone edges) are downloaded, `days` is cut
    * to the local dates and `unresolved` lists only attestations whose period
@@ -899,6 +963,13 @@ export class EnergyQuery {
    * registry, and flags attestations whose `readings` are empty or do not add
    * up to `energyWh`. It always scans the project's full history (totals need it).
    *
+   * Suspension (registry v2+): when `chain` exposes `isWatcherSuspended` (`sdk.read` does),
+   * the project's watcher flag is read at the same block. A suspended watcher is reported as
+   * `report.watcherSuspended === true` plus an informational `WATCHER_SUSPENDED` issue; it
+   * does not make `ok` false (suspension never alters history, so the data must still match)
+   * and `integrityAlerts` omits it. On a v1 registry (the call reverts with no data) or a
+   * reader without the method, `watcherSuspended` stays `undefined`.
+   *
    * @param chain - Anything exposing the registry getters; pass `sdk.read`.
    */
   async checkProjectIntegrity(
@@ -971,6 +1042,8 @@ export class EnergyQuery {
       project: snapshot.project,
       activeAttestations: snapshot.activeAttestations,
       onChain: snapshot.onChain,
+      watcherSuspended: snapshot.watcherSuspended,
+      watcherId: snapshot.project.watcher.id,
       subgraphBlock: block,
       hasIndexingErrors,
       inconclusive,
@@ -992,15 +1065,22 @@ export class EnergyQuery {
       activeAttestations.push(a);
     }
     const id = BigInt(projectId);
-    const [totalGenerated, totalConsumed, lastTimestamp] = await Promise.all([
+    const [totalGenerated, totalConsumed, lastTimestamp, watcherSuspended] = await Promise.all([
       chain.getTotalGeneratedEnergy(id, block),
       chain.getTotalConsumedEnergy(id, block),
       chain.getProjectLastTimestamp(id, block),
+      chain.isWatcherSuspended
+        ? chain.isWatcherSuspended(BigInt(project.watcher.id), block).catch((err: unknown) => {
+            if (isMissingFunctionRevert(err)) return undefined; // v1 registry: no suspension
+            throw err;
+          })
+        : Promise.resolve(undefined),
     ]);
     return {
       project,
       activeAttestations,
       onChain: { totalGenerated, totalConsumed, lastTimestamp },
+      watcherSuspended,
     };
   }
 

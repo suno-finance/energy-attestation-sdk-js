@@ -199,6 +199,38 @@ export interface SubgraphWatcherOwnershipTransfer {
   watcher: { id: string; name: string };
 }
 
+/** One suspension episode of a watcher (subgraph with registry v2 support). */
+export interface SubgraphWatcherSuspensionEpisode {
+  /** Format: "{txHash}-{logIndex}" of the `WatcherSuspended` event */
+  id: string;
+  reason: string;
+  suspendedAt: string;
+  suspendedAtBlock: string;
+  suspendedTxHash: string;
+  /** `null` while the suspension is active */
+  unsuspendedAt: string | null;
+  unsuspendedAtBlock: string | null;
+  unsuspendedTxHash: string | null;
+}
+
+/**
+ * Suspension and pending-ownership state of a watcher, as indexed by a subgraph with
+ * registry v2 support (see `EnergyQuery.getWatcherSuspension`).
+ */
+export interface SubgraphWatcherSuspension {
+  id: string;
+  /** `true` between `WatcherSuspended` and `WatcherUnsuspended`. */
+  suspended: boolean;
+  /** Reason of the current suspension; `null` when not suspended. */
+  suspendedReason: string | null;
+  /** Block timestamp of the current suspension; `null` when not suspended. */
+  suspendedAt: string | null;
+  /** Owner proposed by `transferWatcherOwnership`; `null` when no proposal is open. */
+  pendingOwner: string | null;
+  /** Every suspension episode, oldest first (first 100). */
+  suspensions: SubgraphWatcherSuspensionEpisode[];
+}
+
 // ---------------------------------------------------------------------------
 // Query filter types
 // ---------------------------------------------------------------------------

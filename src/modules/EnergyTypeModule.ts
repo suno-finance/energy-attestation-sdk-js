@@ -13,7 +13,8 @@ export class EnergyTypeModule {
    * @param name - Human-readable name for the energy type (e.g. "solar_pv").
    * @returns The transaction hash.
    * @throws {ConfigurationError} If `id` is 0 (reserved for consumer).
-   * @throws {ContractRevertError} If the caller is not the energy type admin.
+   * @throws {ContractRevertError} If the caller is not the energy type admin, or (registry v2+)
+   *   the id is already registered (`EnergyTypeAlreadyRegistered`).
    */
   async registerEnergyType(id: number, name: string): Promise<TxResult> {
     if (id === 0) {
@@ -44,12 +45,19 @@ export class EnergyTypeModule {
   }
 
   /**
-   * Transfers the energy type admin role to a new address.
-   * Only callable by the current energy type admin.
-   * @param newAdmin - Valid Ethereum address of the new admin.
+   * Step 1 of 2: proposes a new energy type admin. Only callable by the current admin.
+   *
+   * On a registry v2 proxy this does NOT move the role: the proposed address must then call
+   * {@link EnergyTypeModule.acceptEnergyTypeAdmin} from its own signer. The pending proposal is
+   * readable with `sdk.read.getPendingEnergyTypeAdmin`, and a new proposal overwrites it.
+   * Emits `EnergyTypeAdminTransferStarted`; `EnergyTypeAdminTransferred` fires on accept.
+   * Against a v1 proxy the same call is a one-step transfer (no accept exists).
+   *
+   * @param newAdmin - Valid, non-zero Ethereum address of the proposed admin.
    * @returns The transaction hash.
    * @throws {ConfigurationError} If `newAdmin` is not a valid Ethereum address.
-   * @throws {ContractRevertError} If the caller is not the current energy type admin.
+   * @throws {ContractRevertError} If the caller is not the current energy type admin
+   *   (`UnauthorizedEnergyTypeAdmin`) or `newAdmin` is the zero address (`ZeroAddress`).
    */
   async transferEnergyTypeAdmin(newAdmin: string): Promise<TxResult> {
     if (!isAddress(newAdmin)) {
@@ -57,6 +65,23 @@ export class EnergyTypeModule {
     }
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.transferEnergyTypeAdmin(newAdmin, overrides),
+      this.ctx,
+    );
+    return { txHash: receipt.hash };
+  }
+
+  /**
+   * Step 2 of 2 (registry v2+): the proposed admin accepts the energy type admin role.
+   * The SDK's signer must be the address passed to `transferEnergyTypeAdmin`.
+   * Emits `EnergyTypeAdminTransferred` and clears the pending proposal.
+   *
+   * @returns The transaction hash.
+   * @throws {ContractRevertError} `UnauthorizedPendingEnergyTypeAdmin` if the signer is not the
+   *   pending admin.
+   */
+  async acceptEnergyTypeAdmin(): Promise<TxResult> {
+    const receipt = await sendTx(
+      (overrides) => this.ctx.registry.acceptEnergyTypeAdmin(overrides),
       this.ctx,
     );
     return { txHash: receipt.hash };
@@ -101,6 +126,15 @@ export class EnergyTypeModule {
     }
     try {
       return await this.ctx.registry.transferEnergyTypeAdmin.estimateGas(newAdmin);
+    } catch (error) {
+      throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
+    }
+  }
+
+  /** Estimates the gas cost of `acceptEnergyTypeAdmin` (registry v2+). */
+  async estimateAcceptEnergyTypeAdminGas(): Promise<bigint> {
+    try {
+      return await this.ctx.registry.acceptEnergyTypeAdmin.estimateGas();
     } catch (error) {
       throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
     }

@@ -19,10 +19,14 @@ export const ContractErrorCode = {
   AttestationNotFound: "AttestationNotFound",
   AttesterAlreadyAuthorized: "AttesterAlreadyAuthorized",
   AttesterNotAuthorized: "AttesterNotAuthorized",
+  AttestationRecordExists: "AttestationRecordExists",
   DirectRevocationBlocked: "DirectRevocationBlocked",
   EmptyAttesterArray: "EmptyAttesterArray",
+  EnergyTypeAlreadyRegistered: "EnergyTypeAlreadyRegistered",
   EnergyTypeNotRegistered: "EnergyTypeNotRegistered",
+  EnergyValueTooLarge: "EnergyValueTooLarge",
   InvalidEnergyType: "InvalidEnergyType",
+  InvalidPeriod: "InvalidPeriod",
   NonSequentialAttestation: "NonSequentialAttestation",
   // UUPS proxy errors (registry)
   InvalidInitialization: "InvalidInitialization",
@@ -35,10 +39,17 @@ export const ContractErrorCode = {
   PeriodStartAlreadyAttested: "PeriodStartAlreadyAttested",
   ProjectNotRegistered: "ProjectNotRegistered",
   ReplacementPeriodMismatch: "ReplacementPeriodMismatch",
+  ReplacementUidEqualsOld: "ReplacementUidEqualsOld",
   UnauthorizedEnergyTypeAdmin: "UnauthorizedEnergyTypeAdmin",
+  UnauthorizedPendingEnergyTypeAdmin: "UnauthorizedPendingEnergyTypeAdmin",
+  UnauthorizedPendingWatcherOwner: "UnauthorizedPendingWatcherOwner",
   UnauthorizedResolver: "UnauthorizedResolver",
   UnauthorizedWatcherOwner: "UnauthorizedWatcherOwner",
+  WatcherIsSuspended: "WatcherIsSuspended",
   WatcherNotRegistered: "WatcherNotRegistered",
+  WatcherNotSuspended: "WatcherNotSuspended",
+  ZeroAddress: "ZeroAddress",
+  ZeroAttestationUid: "ZeroAttestationUid",
   // Resolver errors
   AccessDenied: "AccessDenied",
   EnforcedPause: "EnforcedPause",
@@ -59,6 +70,44 @@ export const ContractErrorCode = {
 
 export type ContractErrorCode = (typeof ContractErrorCode)[keyof typeof ContractErrorCode];
 
+type ErrorArgs = Record<string, unknown>;
+
+/**
+ * Human-readable explanations of the registry v2 revert reasons that need more than
+ * their name to act on. Keys are `ContractErrorCode` values; arguments are the decoded
+ * revert arguments (bigints already stringified). Errors not listed here have no entry.
+ */
+const CONTRACT_ERROR_DESCRIPTIONS: Record<string, (a: ErrorArgs) => string> = {
+  WatcherIsSuspended: (a) =>
+    `Watcher ${a.watcherId} is suspended by the registry owner: new attestations, project registration and project transfers from/to it are blocked until it is unsuspended (replacements are still allowed). Ask the registry owner.`,
+  WatcherNotSuspended: (a) =>
+    `Watcher ${a.watcherId} is not suspended, so it cannot be unsuspended.`,
+  UnauthorizedPendingWatcherOwner: (a) =>
+    `${a.caller} is not the pending owner of watcher ${a.watcherId}. Ownership transfers are two-step: the current owner proposes, then the proposed address accepts.`,
+  UnauthorizedPendingEnergyTypeAdmin: (a) =>
+    `${a.caller} is not the pending energy type admin. The current admin must propose this address first (transferEnergyTypeAdmin), then this address accepts.`,
+  ZeroAddress: () => "The zero address is not allowed as the proposed new owner or admin.",
+  EnergyTypeAlreadyRegistered: (a) =>
+    `Energy type ${a.id} is already registered. Remove it first to rename it, and never reuse an id for a different energy source.`,
+  EnergyValueTooLarge: (a) =>
+    `Energy value ${a.energyWh} Wh does not fit in uint192 (the registry stores each attestation total in 192 bits).`,
+  InvalidPeriod: (a) =>
+    `Invalid period: toTimestamp (${a.toTimestamp}) must be greater than fromTimestamp (${a.fromTimestamp}).`,
+  ZeroAttestationUid: () => "The registry received a zero attestation UID (resolver bug).",
+  AttestationRecordExists: (a) =>
+    `Attestation UID ${a.uid} already has a registry record (UID reuse by a non-standard resolver).`,
+  ReplacementUidEqualsOld: (a) =>
+    `A replacement cannot reuse the UID it replaces (${a.uid}); a resolver bug or non-standard resolver.`,
+};
+
+/**
+ * Returns a clear explanation for a registry revert reason, or `undefined` when none is
+ * written for it. Used for `ContractRevertError.description`.
+ */
+export function describeContractError(errorName: string, errorArgs: ErrorArgs): string | undefined {
+  return CONTRACT_ERROR_DESCRIPTIONS[errorName]?.(errorArgs);
+}
+
 export class EnergySDKError extends Error {
   constructor(message: string) {
     super(message);
@@ -74,6 +123,13 @@ export class ConfigurationError extends EnergySDKError {
 }
 
 export class ContractRevertError extends EnergySDKError {
+  /**
+   * Plain-language explanation of the revert, when the SDK has one (registry v2 reasons such
+   * as `WatcherIsSuspended`, `UnauthorizedPendingWatcherOwner`, `ZeroAddress`...).
+   * `message` is unchanged and always `Contract reverted: <name> (source: <source>)`.
+   */
+  public readonly description: string | undefined;
+
   constructor(
     public readonly errorName: string,
     public readonly errorArgs: Record<string, unknown>,
@@ -82,6 +138,7 @@ export class ContractRevertError extends EnergySDKError {
   ) {
     super(`Contract reverted: ${errorName} (source: ${source})`);
     this.name = "ContractRevertError";
+    this.description = describeContractError(errorName, errorArgs);
   }
 }
 

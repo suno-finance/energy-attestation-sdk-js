@@ -15,7 +15,8 @@ export class ProjectModule {
    * @param energyType - Energy type enum value or numeric type ID.
    * @returns The assigned project ID and the transaction hash.
    * @throws {ConfigurationError} If the energy type is not registered, or if the event is not found in the receipt.
-   * @throws {ContractRevertError} If the registry contract reverts.
+   * @throws {ContractRevertError} If the registry contract reverts (on registry v2, also
+   *   `WatcherIsSuspended` when the watcher is suspended).
    */
   async createProject(
     watcherId: number | bigint,
@@ -65,6 +66,8 @@ export class ProjectModule {
    * Transfers a project to a different watcher.
    * @param projectId - The numeric ID of the project to transfer.
    * @param toWatcherId - The numeric ID of the destination watcher.
+   * On a registry v2 proxy, neither the source nor the destination watcher may be suspended
+   * (`WatcherIsSuspended`).
    * @returns The transaction hash.
    * @throws {ContractRevertError} If the contract reverts.
    */
