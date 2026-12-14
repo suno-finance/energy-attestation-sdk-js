@@ -105,28 +105,35 @@ type IntegritySnapshot =
 const DAY_MARGIN_SECONDS = 86_400n;
 
 /**
- * `true` only for a genuine EVM revert with no revert data: what a v1 registry proxy returns for
- * a function it does not have (`isWatcherSuspended`). ethers v6 turns ANY JSON-RPC error on
- * `eth_call` (missing trie node, header not found, rate limit...) into a CALL_EXCEPTION with
- * null data, so the code alone is not enough: the error text must say "revert" and must not be a
- * pruned-state error. Anything else returns `false` and is rethrown, so the block-pinning logic
- * and the caller see it instead of it being reported as "v1, not suspended".
+ * `true` only when `err` is a genuine EVM revert with no revert data: what a v1 registry proxy
+ * returns for a function it does not have (`isWatcherSuspended`).
+ *
+ * ethers v6 turns ANY JSON-RPC error on `eth_call` (rate limit, timeout, internal error, missing
+ * trie node...) into a CALL_EXCEPTION, and then writes `shortMessage`/`message` ("missing revert
+ * data") and `reason` itself, so those fields prove nothing and are never read. The rule:
+ *
+ * 1. a pruned-state error (`pinUnavailableReason`) is never v1;
+ * 2. `data === "0x"` is v1: ethers only extracts data when the node's own message matched
+ *    /revert/i (anvil, hardhat);
+ * 3. `data == null` is v1 only if the node's own text (`info.error.message`) contains "revert"
+ *    (geth: "execution reverted");
+ * 4. any other data, or any other error, is NOT v1 and is rethrown by the caller.
+ *
+ * Known trade-off: Nethermind's "VM execution error." (data "revert") is treated as unknown,
+ * the safe direction (a real suspension is never hidden).
  */
-function isMissingFunctionRevert(err: unknown): boolean {
+export function isMissingFunctionRevert(err: unknown): boolean {
   const e = err as {
     code?: string;
     data?: string | null;
-    reason?: unknown;
-    shortMessage?: unknown;
     info?: { error?: { message?: unknown } };
   } | null;
   if (!e || e.code !== "CALL_EXCEPTION") return false;
-  if (!(e.data === undefined || e.data === null || e.data === "0x")) return false;
   if (pinUnavailableReason(err)) return false;
-  const texts = [e.reason, e.shortMessage, e.info?.error?.message].filter(
-    (t): t is string => typeof t === "string",
-  );
-  return texts.some((t) => /revert/i.test(t));
+  if (e.data === "0x") return true;
+  if (e.data !== undefined && e.data !== null) return false;
+  const nodeText = e.info?.error?.message;
+  return typeof nodeText === "string" && /revert/i.test(nodeText);
 }
 
 /**

@@ -16,7 +16,8 @@ import {
 import { WatcherModule } from "../src/modules/WatcherModule.js";
 import { EnergyTypeModule } from "../src/modules/EnergyTypeModule.js";
 import { ReadModule } from "../src/modules/ReadModule.js";
-import { EnergyQuery } from "../src/EnergyQuery.js";
+import { EnergyQuery, isMissingFunctionRevert } from "../src/EnergyQuery.js";
+import { NOT_V1_ANSWERS, V1_ANSWERS, realEthersCallError } from "./helpers/rpcErrors.js";
 import { evaluateProjectIntegrity, integrityAlerts } from "../src/analytics.js";
 import { Network } from "../src/types.js";
 import {
@@ -557,65 +558,39 @@ describe("integrity check and suspension", () => {
     expect(report.ok).toBe(true);
   });
 
-  const callException = (message: string, extra: Record<string, unknown> = {}) =>
-    Object.assign(new Error(message), { code: "CALL_EXCEPTION", data: null, ...extra });
-
-  it("treats a genuine empty revert (v1 registry) as unknown, not as an error", async () => {
-    stubSubgraph();
-    const report = await q().checkProjectIntegrity(
-      chain(async () => {
-        throw callException("execution reverted (no data present; likely require(false))", {
-          shortMessage: "execution reverted (no data present; likely require(false))",
-          reason: null,
-          info: { error: { message: "execution reverted" } },
-        });
-      }),
-      "25",
-    );
-    expect(report.watcherSuspended).toBeUndefined();
-    expect(report.ok).toBe(true);
-  });
-
-  it.each([
-    ["missing trie node", { info: { error: { message: "missing trie node abc (path )" } } }],
-    [
-      "missing trie node wrapped with a revert-like short message",
-      {
-        shortMessage: "execution reverted (no data present)",
-        info: { error: { message: "missing trie node abc (path )" } },
-      },
-    ],
-    ["header not found", { info: { error: { message: "header not found" } } }],
-    [
-      "rate limit",
-      {
-        shortMessage: "could not coalesce error",
-        info: { error: { message: "rate limit exceeded" } },
-      },
-    ],
-  ])("does not report %s as v1 (ethers CALL_EXCEPTION with null data)", async (_n, extra) => {
-    stubSubgraph();
-    const err = callException("missing revert data", extra);
-    let calls = 0;
-    // pin errors are retried by the pinning logic; every other one must propagate
-    const c = chain(async () => {
-      calls++;
-      throw err;
-    });
-    const result = await q()
-      .checkProjectIntegrity(c, "25")
-      .then(
-        (r) => ({ r }),
-        (e: unknown) => ({ e }),
+  it.each(Object.entries(V1_ANSWERS))(
+    "real ethers error for %s is read as a v1 registry (watcherSuspended undefined)",
+    async (_name, answer) => {
+      const err = await realEthersCallError(answer);
+      expect(isMissingFunctionRevert(err)).toBe(true);
+      stubSubgraph();
+      const report = await q().checkProjectIntegrity(
+        chain(async () => {
+          throw err;
+        }),
+        "25",
       );
-    if ("r" in result) {
-      // pin-unavailable errors end in an un-pinned retry that also fails: must not happen silently
-      expect(result.r.watcherSuspended).toBeUndefined();
-      throw new Error("expected the error to propagate");
-    }
-    expect(result.e).toBe(err);
-    expect(calls).toBeGreaterThan(0);
-  });
+      expect(report.watcherSuspended).toBeUndefined();
+      expect(report.ok).toBe(true);
+    },
+  );
+
+  it.each(Object.entries(NOT_V1_ANSWERS))(
+    "real ethers error for %s is NOT v1 and propagates",
+    async (_name, answer) => {
+      const err = await realEthersCallError(answer);
+      expect(isMissingFunctionRevert(err)).toBe(false);
+      stubSubgraph();
+      await expect(
+        q().checkProjectIntegrity(
+          chain(async () => {
+            throw err;
+          }),
+          "25",
+        ),
+      ).rejects.toBe(err);
+    },
+  );
 
   it("propagates a rate-limit error from the suspension read", async () => {
     stubSubgraph();

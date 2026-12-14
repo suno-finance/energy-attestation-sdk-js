@@ -148,7 +148,7 @@ What happens on a **v1** proxy (before the owner runs `upgradeToAndCall`):
 | `EnergyQuery.checkProjectIntegrity`                                                                                                                       | Works; `report.watcherSuspended` is `undefined`                                                                          |
 | `EnergyQuery.getWatcherSuspension`                                                                                                                        | Needs a subgraph deployment with v2 support, independent of the registry version                                         |
 
-To detect the version at runtime: `sdk.read.isWatcherSuspended(1)` resolves on v2; on v1 it throws a `CALL_EXCEPTION` whose message says the call reverted (execution reverted, no data). Treat only that as "v1": the same `CALL_EXCEPTION` code also wraps RPC failures (rate limit, missing trie node, header not found), which mean "unknown", not "v1".
+To detect the version at runtime: call `sdk.read.isWatcherSuspended(1)`; it resolves on v2. On v1 it throws a `CALL_EXCEPTION`, but ethers v6 raises the same code for every RPC failure (rate limit, timeout, internal error, missing trie node), so use the exported classifier `isMissingFunctionRevert(error)`: it returns `true` only when the node's own error text (`error.info.error.message`) contains "revert" (geth: "execution reverted") or the revert data is exactly `"0x"` (anvil, hardhat), and never for pruned-state errors. Everything else means "unknown", not "v1". `checkProjectIntegrity` applies the same rule.
 
 ### Graph API key
 

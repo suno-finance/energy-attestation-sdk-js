@@ -1,5 +1,5 @@
 export { EnergySDK } from "./EnergySDK.js";
-export { EnergyQuery } from "./EnergyQuery.js";
+export { EnergyQuery, isMissingFunctionRevert } from "./EnergyQuery.js";
 
 export type {
   PrivateKeySDKConfig,

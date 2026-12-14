@@ -17,6 +17,7 @@ import {
   EnergySDK,
   Network,
   decodeRegistryEvent,
+  isMissingFunctionRevert,
 } from "../src/index.js";
 
 function env(name: string): string {
@@ -42,9 +43,8 @@ async function main(): Promise<void> {
   try {
     await oldOwner.read.isWatcherSuspended(watcherId);
   } catch (error) {
-    // Only a genuine revert means v1; RPC failures (rate limit, pruned state) are "unknown".
-    const text = String((error as { shortMessage?: unknown }).shortMessage ?? error);
-    if ((error as { code?: string }).code === "CALL_EXCEPTION" && /revert/i.test(text)) {
+    // Only a genuine empty revert means v1; RPC failures (rate limit, pruned state) are "unknown".
+    if (isMissingFunctionRevert(error)) {
       throw new Error("This registry is still v1: the v2 calls below do not exist yet", {
         cause: error,
       });
