@@ -548,6 +548,24 @@ for (const log of receipt.logs) {
 
 New v2 events: `WatcherSuspended(watcherId, reason)`, `WatcherUnsuspended(watcherId)`, `WatcherOwnershipTransferStarted(watcherId, currentOwner, pendingOwner)`, `EnergyTypeAdminTransferStarted(currentAdmin, pendingAdmin)`. `WatcherOwnershipTransferred` and `EnergyTypeAdminTransferred` now fire on **accept**. `EnergyRevoked` was removed (it was never emitted).
 
+**Suspension in subgraph queries (opt-in).** The suspension fields exist only on subgraph deployments with registry v2 support, so the default selections of `getWatcher`, `getWatchers`, `iterateWatchers`, `getProject` and `getProjects` do **not** include them and keep working on older deployments. Ask for them explicitly: `getWatchers({ includeSuspension: true })` (adds `suspended`, `suspendedReason`, `suspendedAt` to each watcher), `getWatchers({ suspended: true })` (filter; implies the fields), `getWatcher(id, { includeSuspension: true })`, `getProjects({ includeWatcherSuspension: true })` / `getProject(id, { includeWatcherSuspension: true })` (adds `watcher.suspended`). On an older deployment these calls reject with `this subgraph deployment predates registry v2 suspension fields`; `isSubgraphMissingSuspensionFields(error)` is the exported rule that recognises the underlying GraphQL error ("has no field `suspended`") so you can tell it from a transient failure. `getWatcherSuspension(id)` returns at most 100 suspension episodes, oldest first, and sets `suspensionsTruncated: true` when there are more.
+
+**Where the subgraph rule is specified.** The exact rule for which totals exclude suspended watchers is the core repository's README (the same file also documents the whole subgraph), section "Suspension and global totals" (anchor `#subgraph-suspension`), with the entity fields in `subgraph/schema.graphql`. Per the registry-v2 README the subgraph ships as a **new deployment** (new version, fresh sync), so the subgraph URLs may change: this SDK does not confirm that; pass `subgraphUrl` explicitly in `EnergyQueryConfig` when you need a specific deployment.
+
+#### Using the SDK from a public web app
+
+All of these are `EnergyQuery` calls (no wallet, no RPC); use a deployment with registry v2 support for the suspension parts.
+
+| Need                              | Call                                                                                            | Notes                                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Global totals                     | `getProtocol()`, `getEnergyTypes()`                                                             | Already **exclude** suspended watchers (subgraph rule above)                                 |
+| Per-watcher figures               | `getWatchers({ includeSuspension: true, orderBy: "totalGeneratedWh" })`, `getWatcher(id, …)`    | Keep their exact values while suspended                                                      |
+| Suspended notice                  | `suspended` / `suspendedReason` from the call above; `getWatcherSuspension(id)` for the history | Show a banner; do not hide the watcher                                                       |
+| Projects with their watcher state | `getProjects({ includeWatcherSuspension: true })`                                               | If you cannot opt in, one extra `getWatcher(id, { includeSuspension: true })` per watcher id |
+| Daily series                      | `getDailyEnergy(projectId, { timeZone })`, `getActiveAttestations({ projectId })`               | Not filtered by suspension; replaced attestations are excluded                               |
+
+`iterateActiveAttestations` (and therefore `getDailyEnergy`) pages with a keyset cursor, so it is not subject to The Graph's 5000-record `skip` cap.
+
 A runnable end-to-end version of the snippets above (two-step handover, event decoding, suspension) is in [`examples/registry-v2.ts`](examples/registry-v2.ts); it needs testnet keys through environment variables and is type-checked by `npm run typecheck`.
 
 **Indexers and the UID rule.** Anything that follows replacement chains or maps periods to attestations assumes EAS UIDs are never reused. The exact off-chain rule that detects violations (every UID introduced once, `bytes32(0)` never valid, ordering by `(blockNumber, logIndex)`, seen-set scoped to one proxy on one chain, reorg handling) is specified in the core repository, README section "How it works", item 10 ("Trust model") paragraph "UIDs recorded by v1 and a directly authorized resolver" and its "For indexers" note and `docs/UPGRADE-v2.md` section "Legacy UIDs", with a reference implementation in `test/uidRule.ts`. The SDK does not implement it; `getReplacementUID` chains should stop at a UID already seen.
@@ -992,24 +1010,26 @@ console.log(data.fromTimestamp); // 1700000000n
 
 #### Watchers
 
-| Method                                  | Returns                              | Description                                                    |
-| --------------------------------------- | ------------------------------------ | -------------------------------------------------------------- |
-| `getWatcher(id)`                        | `SubgraphWatcherDetail \| null`      | Single watcher with projects, attesters, and ownership history |
-| `getWatchers(filters?)`                 | `PageResult<SubgraphWatcher>`        | Paged watcher list with `items` and `hasMore`                  |
-| `iterateWatchers(filters?)`             | `AsyncGenerator<SubgraphWatcher>`    | Async iterator across all pages matching filters               |
-| `getWatcherOwnershipHistory(watcherId)` | `SubgraphWatcherOwnershipTransfer[]` | Full ownership transfer history for a watcher                  |
-| `getWatcherSuspension(watcherId)`       | `SubgraphWatcherSuspension \| null`  | v2 subgraph: `suspended`, reason, episodes, `pendingOwner`     |
+| Method                                  | Returns                              | Description                                                                                  |
+| --------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `getWatcher(id)`                        | `SubgraphWatcherDetail \| null`      | Single watcher with projects, attesters, and ownership history                               |
+| `getWatchers(filters?)`                 | `PageResult<SubgraphWatcher>`        | Paged watcher list with `items` and `hasMore`                                                |
+| `iterateWatchers(filters?)`             | `AsyncGenerator<SubgraphWatcher>`    | Async iterator across all pages matching filters                                             |
+| `getWatcherOwnershipHistory(watcherId)` | `SubgraphWatcherOwnershipTransfer[]` | Full ownership transfer history for a watcher                                                |
+| `getWatcherSuspension(watcherId)`       | `SubgraphWatcherSuspension \| null`  | v2 subgraph: `suspended`, reason, episodes (max 100, `suspensionsTruncated`), `pendingOwner` |
 
 #### `WatcherFilters`
 
-| Field            | Type                                                                       | Default       |
-| ---------------- | -------------------------------------------------------------------------- | ------------- |
-| `first`          | `number`                                                                   | `100`         |
-| `skip`           | `number`                                                                   | `0`           |
-| `orderBy`        | `"createdAt" \| "totalGeneratedWh" \| "totalConsumedWh" \| "projectCount"` | `"createdAt"` |
-| `orderDirection` | `"asc" \| "desc"`                                                          | `"desc"`      |
-| `registered`     | `boolean`                                                                  | —             |
-| `owner`          | `string`                                                                   | —             |
+| Field               | Type                                                                                       | Default       |
+| ------------------- | ------------------------------------------------------------------------------------------ | ------------- |
+| `first`             | `number`                                                                                   | `100`         |
+| `skip`              | `number`                                                                                   | `0`           |
+| `orderBy`           | `"createdAt" \| "totalGeneratedWh" \| "totalConsumedWh" \| "projectCount"`                 | `"createdAt"` |
+| `orderDirection`    | `"asc" \| "desc"`                                                                          | `"desc"`      |
+| `registered`        | `boolean`                                                                                  | —             |
+| `owner`             | `string`                                                                                   | —             |
+| `suspended`         | `boolean` (v2 subgraph; implies `includeSuspension`)                                       | —             |
+| `includeSuspension` | `boolean`: also select `suspended`, `suspendedReason`, `suspendedAt` (v2 subgraph, opt-in) | `false`       |
 
 #### Projects
 
@@ -1021,15 +1041,18 @@ console.log(data.fromTimestamp); // 1700000000n
 
 #### `ProjectFilters`
 
-| Field            | Type                                                                           | Default       |
-| ---------------- | ------------------------------------------------------------------------------ | ------------- |
-| `first`          | `number`                                                                       | `100`         |
-| `skip`           | `number`                                                                       | `0`           |
-| `orderBy`        | `"createdAt" \| "totalGeneratedWh" \| "totalConsumedWh" \| "attestationCount"` | `"createdAt"` |
-| `orderDirection` | `"asc" \| "desc"`                                                              | `"desc"`      |
-| `watcherId`      | `string`                                                                       | —             |
-| `energyTypeId`   | `string` — use `"0"` for consumers, `"1"`–`"13"` for generators                | —             |
-| `registered`     | `boolean`                                                                      | —             |
+| Field                      | Type                                                                           | Default       |
+| -------------------------- | ------------------------------------------------------------------------------ | ------------- |
+| `first`                    | `number`                                                                       | `100`         |
+| `skip`                     | `number`                                                                       | `0`           |
+| `orderBy`                  | `"createdAt" \| "totalGeneratedWh" \| "totalConsumedWh" \| "attestationCount"` | `"createdAt"` |
+| `orderDirection`           | `"asc" \| "desc"`                                                              | `"desc"`      |
+| `watcherId`                | `string`                                                                       | —             |
+| `energyTypeId`             | `string` — use `"0"` for consumers, `"1"`–`"13"` for generators                | —             |
+| `registered`               | `boolean`                                                                      | —             |
+| `includeWatcherSuspension` | `boolean`: also select `watcher.suspended` (v2 subgraph, opt-in)               | `false`       |
+
+`getProject(id, { includeWatcherSuspension })` takes the same option.
 
 #### Attestations
 
