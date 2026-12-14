@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "node_modules", ".cache", "readme-check");
 const readme = readFileSync(join(root, "README.md"), "utf8");
-const lines = readme.split("\n");
+const lines = readme.split(/\r?\n/); // CRLF-safe
 
 // --- exported names of the package (for the interface assertions) ---
 const indexSrc = readFileSync(join(root, "src", "index.ts"), "utf8");
@@ -60,19 +60,24 @@ const TS_LIKE = new Set(["typescript", "ts", "tsx", "javascript", "js", "jsx", "
 const CHECKED = new Set(["typescript", "ts"]);
 const blocks = [];
 const fenceProblems = [];
+let tsFencesSeen = 0; // typescript / ts fences, checked or skipped with a reason
 for (let i = 0; i < lines.length; i++) {
-  const open = /^(\s*)(`{3,}|~{3,})\s*([^\s`]*)(.*)$/.exec(lines[i]);
+  // optional indentation and blockquote markers, then ``` or ~~~, then the info string
+  const open = /^([ \t]*(?:>[ \t]*)*)(`{3,}|~{3,})([^\r\n]*)$/.exec(lines[i]);
   if (!open) continue;
-  const indent = open[1].length;
+  const prefix = open[1];
   const fence = open[2];
-  const lang = open[3].toLowerCase();
+  const info = open[3].trim();
+  // language = first word of the info string, tolerating `{.ts}`, `ts:title`, `js,ignore`, `ts{1}`
+  const lang = (/^[a-z]+/i.exec(info.replace(/^[{.\s]+/, "")) ?? [""])[0].toLowerCase();
   let j = i + 1;
-  const closer = new RegExp(`^\\s*${fence[0]}{${fence.length},}\\s*$`);
+  const closer = new RegExp(`^[ \\t]*(?:>[ \\t]*)*${fence[0]}{${fence.length},}[ \\t]*$`);
   while (j < lines.length && !closer.test(lines[j])) j++;
   if (TS_LIKE.has(lang)) {
     let prev = i - 1;
-    while (prev >= 0 && lines[prev].trim() === "") prev--;
-    const prevText = prev >= 0 ? lines[prev].trim() : "";
+    while (prev >= 0 && lines[prev].replace(/^[\s>]+/, "").trim() === "") prev--;
+    const prevText = prev >= 0 ? lines[prev].replace(/^[\s>]+/, "").trim() : "";
+    if (lang === "typescript" || lang === "ts") tsFencesSeen++;
     if (/^<!-- docs:skip\s*-->$/.test(prevText)) {
       fenceProblems.push(
         `README.md:${prev + 1}: docs:skip needs a reason: <!-- docs:skip <reason> -->`,
@@ -80,9 +85,14 @@ for (let i = 0; i < lines.length; i++) {
     } else if (/^<!-- docs:skip \S.*-->$/.test(prevText)) {
       // explicitly skipped, with a reason
     } else if (CHECKED.has(lang)) {
+      const quoted = prefix.includes(">");
       const code = lines
         .slice(i + 1, j)
-        .map((l) => l.slice(Math.min(indent, l.length - l.trimStart().length)))
+        .map((l) =>
+          quoted
+            ? l.replace(/^[ \t]*(?:>[ \t]?)+/, "")
+            : l.slice(Math.min(prefix.length, l.length - l.trimStart().length)),
+        )
         .join("\n");
       blocks.push({ startLine: i + 2, code });
     } else {
@@ -92,6 +102,16 @@ for (let i = 0; i < lines.length; i++) {
     }
   }
   i = j;
+}
+// Independent sanity count: a naive scan for ts/typescript openers must not find more fences than
+// the parser accounted for, and "zero fences" is never a pass.
+const naive = lines.filter((l) =>
+  /^[\s>]*(?:`{3,}|~{3,})[{.\s]*(?:ts|typescript)(?![a-z])/i.test(l),
+);
+if (tsFencesSeen === 0 || tsFencesSeen < naive.length) {
+  fenceProblems.push(
+    `README.md: found ${tsFencesSeen} typescript fences but a naive scan sees ${naive.length}; refusing to report success`,
+  );
 }
 if (fenceProblems.length > 0) {
   console.error(fenceProblems.join("\n"));
