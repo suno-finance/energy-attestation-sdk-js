@@ -16,8 +16,11 @@
  *    package, and is asserted to be IDENTICAL to it (strict type equality: same fields, same
  *    optionality, same types; generics are instantiated with a probe type). A documented
  *    declaration whose name is not exported fails the check, so nothing is silently unchecked;
- *  - put `<!-- docs:skip <reason> -->` on the line before a fence to exclude a whole block; the
- *    reason is mandatory.
+ *  - a nested interface/type, an enum, a class or a namespace member that reuses the name of an
+ *    exported type fails (only top-level interface/type are asserted);
+ *  - every TS/JS-like fence (typescript, ts, tsx, javascript, js, jsx, mts, cts; any indentation,
+ *    ``` or ~~~) is either checked (`typescript` / `ts`, extra info words allowed) or must be
+ *    preceded by `<!-- docs:skip <reason> -->` (reason mandatory); otherwise the check fails.
  *
  * What this guarantees: snippets compile against the current source, and documented declarations
  * of exported types equal them. It does NOT check prose, tables, or comments inside snippets.
@@ -50,22 +53,50 @@ for (const m of indexSrc.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}/g)) {
 }
 
 // --- extract blocks ---
+// Every fenced block is looked at (any indentation, ``` or ~~~, any info string). A fence whose
+// language is TS/JS-like must either be checked (`typescript` / `ts`, extra info words allowed) or
+// be preceded by `<!-- docs:skip <reason> -->`; anything else fails, so no code is silently skipped.
+const TS_LIKE = new Set(["typescript", "ts", "tsx", "javascript", "js", "jsx", "mts", "cts"]);
+const CHECKED = new Set(["typescript", "ts"]);
 const blocks = [];
+const fenceProblems = [];
 for (let i = 0; i < lines.length; i++) {
-  const open = /^```(typescript|ts)\s*$/.exec(lines[i]);
+  const open = /^(\s*)(`{3,}|~{3,})\s*([^\s`]*)(.*)$/.exec(lines[i]);
   if (!open) continue;
-  let prev = i - 1;
-  while (prev >= 0 && lines[prev].trim() === "") prev--;
-  const skipMatch = prev >= 0 ? /^<!-- docs:skip (\S.*?) -->$/.exec(lines[prev].trim()) : null;
-  if (prev >= 0 && /^<!-- docs:skip\s*-->$/.test(lines[prev].trim())) {
-    console.error(`README.md:${prev + 1}: docs:skip needs a reason: <!-- docs:skip <reason> -->`);
-    process.exit(1);
-  }
-  const skip = skipMatch !== null;
+  const indent = open[1].length;
+  const fence = open[2];
+  const lang = open[3].toLowerCase();
   let j = i + 1;
-  while (j < lines.length && !/^```\s*$/.test(lines[j])) j++;
-  if (!skip) blocks.push({ startLine: i + 2, code: lines.slice(i + 1, j).join("\n") });
+  const closer = new RegExp(`^\\s*${fence[0]}{${fence.length},}\\s*$`);
+  while (j < lines.length && !closer.test(lines[j])) j++;
+  if (TS_LIKE.has(lang)) {
+    let prev = i - 1;
+    while (prev >= 0 && lines[prev].trim() === "") prev--;
+    const prevText = prev >= 0 ? lines[prev].trim() : "";
+    if (/^<!-- docs:skip\s*-->$/.test(prevText)) {
+      fenceProblems.push(
+        `README.md:${prev + 1}: docs:skip needs a reason: <!-- docs:skip <reason> -->`,
+      );
+    } else if (/^<!-- docs:skip \S.*-->$/.test(prevText)) {
+      // explicitly skipped, with a reason
+    } else if (CHECKED.has(lang)) {
+      const code = lines
+        .slice(i + 1, j)
+        .map((l) => l.slice(Math.min(indent, l.length - l.trimStart().length)))
+        .join("\n");
+      blocks.push({ startLine: i + 2, code });
+    } else {
+      fenceProblems.push(
+        `README.md:${i + 1}: \`${lang}\` fence is not checked: use \`typescript\`, or put <!-- docs:skip <reason> --> before it`,
+      );
+    }
+  }
   i = j;
+}
+if (fenceProblems.length > 0) {
+  console.error(fenceProblems.join("\n"));
+  console.error("\nREADME snippets: unchecked code fences (see above).");
+  process.exit(1);
 }
 
 rmSync(outDir, { recursive: true, force: true });
@@ -133,19 +164,34 @@ blocks.forEach((b, n) => {
   const name = `snippet-${String(n + 1).padStart(3, "0")}.ts`;
   let code = `export {};\n${b.code}\n`;
   const asserts = []; // { name, args }
-  // Top-level declarations only (column 0), generic or not.
+  // Every declaration, at any indentation. Top-level interface/type of an exported name are
+  // asserted; any other declaration (nested, enum, class, namespace member) that reuses the name of
+  // an exported type would be silently unchecked, so it fails instead.
   for (const m of b.code.matchAll(
-    /^(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+(\w+)(<[^>{=]*>)?/gm,
+    /^([ \t]*)(?:export\s+)?(?:declare\s+)?(?:abstract\s+)?(interface|type|enum|namespace|class)\s+(\w+)(?=\s*(?:[<={]|extends\b|implements\b))(<[^>{=]*>)?/gm,
   )) {
+    const [, indentText, kind, declName, generics] = m;
     const declLine = b.startLine + b.code.slice(0, m.index).split("\n").length - 1;
-    if (!exported.has(m[1])) {
+    const topLevelCheckable = indentText === "" && (kind === "interface" || kind === "type");
+    if (!topLevelCheckable) {
+      if (exported.has(declName)) {
+        failures.push(
+          `README.md:${declLine}: documented ${kind} \`${declName}\` reuses an exported type name but only top-level interface/type declarations are asserted: rename it or make it a top-level interface/type`,
+        );
+      }
+      continue;
+    }
+    if (!exported.has(declName)) {
       failures.push(
-        `README.md:${declLine}: documented \`${m[1]}\` is not exported from src/index.ts, so it cannot be checked: export it, or drop it from the snippet`,
+        `README.md:${declLine}: documented \`${declName}\` is not exported from src/index.ts, so it cannot be checked: export it, or drop it from the snippet`,
       );
       continue;
     }
-    const arity = m[2] ? m[2].split(",").length : 0;
-    asserts.push({ name: m[1], args: arity ? `<${Array(arity).fill("__Probe").join(", ")}>` : "" });
+    const arity = generics ? generics.split(",").length : 0;
+    asserts.push({
+      name: declName,
+      args: arity ? `<${Array(arity).fill("__Probe").join(", ")}>` : "",
+    });
   }
   const assertLines = new Map(); // generated line number -> documented type name
   if (asserts.length > 0) {
