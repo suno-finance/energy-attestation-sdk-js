@@ -68,6 +68,10 @@ export const NOT_V1_ANSWERS: Record<string, RpcCase> = {
   "request timed out": rpcError(-32000, "request timed out"),
   "internal error": rpcError(-32603, "internal error"),
   "missing trie node": rpcError(-32000, "missing trie node abc (path )"),
+  "revert-worded pruned state": rpcError(
+    -32000,
+    "execution reverted: missing trie node abc (path )",
+  ),
   "header not found": rpcError(-32000, "header not found"),
   "nethermind VM execution error (accepted trade-off)": rpcError(
     -32015,
