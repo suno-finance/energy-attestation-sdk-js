@@ -578,6 +578,13 @@ describe("integrity check and suspension", () => {
 
   it.each([
     ["missing trie node", { info: { error: { message: "missing trie node abc (path )" } } }],
+    [
+      "missing trie node wrapped with a revert-like short message",
+      {
+        shortMessage: "execution reverted (no data present)",
+        info: { error: { message: "missing trie node abc (path )" } },
+      },
+    ],
     ["header not found", { info: { error: { message: "header not found" } } }],
     [
       "rate limit",
