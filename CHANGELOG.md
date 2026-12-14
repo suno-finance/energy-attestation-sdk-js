@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.4.0] - 2026-12-14
+
+Additive release: adapts the SDK to **EnergyRegistry v2** (the registry upgrade behind the unchanged proxy addresses). No public API was removed or changed in signature, and everything that worked in 1.3.0 still works against a v1 registry; see the compatibility matrix in the README. One behavior note under **Changed**.
+
+### Added
+
+- **Two-step ownership helpers**: `sdk.watchers.acceptWatcherOwnership(watcherId)` and `sdk.energyTypes.acceptEnergyTypeAdmin()` (plus `estimateAcceptWatcherOwnershipGas` / `estimateAcceptEnergyTypeAdminGas`), and the views `sdk.read.getPendingWatcherOwner(watcherId)` and `sdk.read.getPendingEnergyTypeAdmin()`.
+- **Watcher suspension**: `sdk.watchers.suspendWatcher(watcherId, reason)` and `unsuspendWatcher(watcherId)` (registry owner only; plus gas estimates), `sdk.read.isWatcherSuspended(watcherId, blockTag?)`, and `EnergyQuery.getWatcherSuspension(watcherId)` (needs a subgraph deployment with v2 support).
+- **Attestation records and project context**: `sdk.read.getAttestationRecord(uid)` (`{ toTimestamp, energyWh, exists }`), `sdk.read.hasAttestationRecord(uid)`, `sdk.read.getProjectContext(projectId)` (`{ registered, watcherId, energyType }`), with the `AttestationRecord` and `ProjectContext` types.
+- **Event decoding**: `decodeRegistryEvent(log)` (any registry event, `null` for anything else), the `RegistryV2Events` argument types for `WatcherSuspended`, `WatcherUnsuspended`, `WatcherOwnershipTransferStarted` and `EnergyTypeAdminTransferStarted`, and the `ENERGY_REGISTRY_ABI` export.
+- **Typed errors**: `ContractErrorCode` entries for the 11 new custom errors (`EnergyTypeAlreadyRegistered`, `EnergyValueTooLarge`, `ZeroAddress`, `UnauthorizedPendingWatcherOwner`, `UnauthorizedPendingEnergyTypeAdmin`, `WatcherIsSuspended`, `WatcherNotSuspended`, `InvalidPeriod`, `ZeroAttestationUid`, `AttestationRecordExists`, `ReplacementUidEqualsOld`), a plain-language `ContractRevertError.description` for them and `describeContractError()`. `ContractRevertError.message` is unchanged.
+- **Suspension-aware integrity check**: when the reader exposes `isWatcherSuspended` (`sdk.read` does), `checkProjectIntegrity` reads the flag at the same pinned block and returns `report.watcherSuspended` plus an informational `WATCHER_SUSPENDED` issue (new member of `IntegrityIssueCode`). It never makes `ok` false and `integrityAlerts` omits it. On a v1 registry (call reverts with no data) or a reader without the method it stays `undefined`; any other error is rethrown. `OnChainTotalsReader.isWatcherSuspended` is optional, so custom readers keep compiling.
+- README: compatibility matrix (SDK 1.4.0 and registry v2, what works against a v1 proxy), a "Registry v2" usage section, a feature-by-feature fit-check table, a pointer to the core repository's off-chain UID rule for indexers, and a runnable `examples/registry-v2.ts` (type-checked by `npm run typecheck`).
+
+### Changed
+
+- **Semantics of two existing calls on a v2 registry** (their signatures are unchanged): `watchers.transferWatcherOwnership` and `energyTypes.transferEnergyTypeAdmin` now only _propose_; the proposed address must call the matching accept helper. Against a v1 registry they still transfer in one step.
+- `registerEnergyType` and `transferProject`/`createProject` JSDoc document the new v2 reverts (`EnergyTypeAlreadyRegistered`, `WatcherIsSuspended`).
+- `getActiveAttestations`, `getDailyEnergy` and the other per-project queries are documented as **not** filtered by suspension: suspension never alters history, and protocol-wide figures (computed by the subgraph, not on-chain) are what exclude suspended watchers.
+
+### Removed
+
+- The `EnergyRevoked` event from the registry ABI (it was never emitted by any registry version) and from the tests.
+
+### Fixed
+
+- Docs: `sdk.read.getProjectType` is the derived direction (`0` generator, `1` consumer), not the energy type id; the `InvalidEnergyType` / `EnergyTypeNotRegistered` rows of the error table now match the contract.
+
+---
+
 ## [1.3.0] - 2026-12-14
 
 Mostly additive, with one small behavior change under **Changed** (stricter `subgraphUrl`/`apiKey` validation).
