@@ -38,6 +38,30 @@ export {
   sumReadings,
 } from "./encoding.js";
 
+export {
+  DAILY_SNAPSHOT_TIME_ZONE,
+  isActiveAttestation,
+  filterActiveAttestations,
+  readingStartTimestamp,
+  timestampToUtcDate,
+  timestampToDate,
+  aggregateReadingsByDay,
+  evaluateProjectIntegrity,
+} from "./analytics.js";
+export type {
+  ReadingsAttestation,
+  DailyEnergy,
+  UnresolvedReason,
+  UnresolvedAttestation,
+  AggregateReadingsOptions,
+  AggregateReadingsResult,
+  OnChainTotalsReader,
+  IntegrityIssueCode,
+  IntegrityIssue,
+  ProjectIntegrityReport,
+  ProjectIntegrityInput,
+} from "./analytics.js";
+
 export { ATTESTATION_SCHEMA, ENERGY_TYPE_NAMES, DEFAULT_ZERO_PERIOD_METHOD } from "./constants.js";
 
 export { getNetworkConfig, CHAIN_IDS } from "./networks.js";

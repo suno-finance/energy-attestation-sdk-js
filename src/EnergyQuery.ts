@@ -1,5 +1,12 @@
 import { ConfigurationError } from "./errors.js";
 import { getNetworkConfig } from "./networks.js";
+import {
+  aggregateReadingsByDay,
+  evaluateProjectIntegrity,
+  type AggregateReadingsResult,
+  type OnChainTotalsReader,
+  type ProjectIntegrityReport,
+} from "./analytics.js";
 import type {
   EnergyQueryConfig,
   SubgraphProtocol,
@@ -20,9 +27,42 @@ import type {
   PageResult,
 } from "./query-types.js";
 
+/** Printable ASCII without whitespace: safe as an HTTP header value. */
+const API_KEY_PATTERN = /^[\x21-\x7e]+$/;
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Rejects subgraph URLs that would leak credentials. Relative URLs (a browser
+ * app behind its own proxy, e.g. `/api/subgraph/<id>`) are allowed as they are.
+ */
+function validateSubgraphUrl(url: string, apiKey: string | undefined): void {
+  if (url.startsWith("/")) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ConfigurationError("subgraphUrl is not a valid absolute or root-relative URL");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new ConfigurationError("subgraphUrl must use http(s)");
+  }
+  if (parsed.username || parsed.password) {
+    throw new ConfigurationError(
+      "subgraphUrl must not embed credentials (user:password@) — pass the key as apiKey",
+    );
+  }
+  if (apiKey && parsed.protocol === "http:" && !LOCAL_HOSTS.has(parsed.hostname)) {
+    throw new ConfigurationError(
+      "refusing to send the apiKey over plain http — use an https subgraphUrl",
+    );
+  }
+}
+
 export class EnergyQuery {
   private readonly url: string;
   private readonly headers: Record<string, string>;
+  private readonly apiKey: string | undefined;
 
   constructor(config: EnergyQueryConfig) {
     const networkConfig = getNetworkConfig(config.network);
@@ -35,12 +75,33 @@ export class EnergyQuery {
       );
     }
 
+    validateSubgraphUrl(url, config.apiKey);
+    if (
+      config.apiKey !== undefined &&
+      config.apiKey !== "" &&
+      !API_KEY_PATTERN.test(config.apiKey)
+    ) {
+      // Never echo the key itself in the message.
+      throw new ConfigurationError(
+        "apiKey contains whitespace or non-printable characters — copy it again from The Graph Studio",
+      );
+    }
+
     this.url = url;
+    this.apiKey = config.apiKey || undefined;
     this.headers = { "Content-Type": "application/json" };
 
     if (config.apiKey) {
       this.headers["Authorization"] = `Bearer ${config.apiKey}`;
     }
+  }
+
+  /** Removes the API key and the endpoint URL (which may embed the key in its path) from error text. */
+  private redact(text: string): string {
+    let out = text;
+    if (this.apiKey) out = out.split(this.apiKey).join("[redacted]");
+    out = out.split(this.url).join("[subgraph url]");
+    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -62,9 +123,10 @@ export class EnergyQuery {
         signal: controller.signal,
       });
     } catch (err) {
-      throw new Error(`Subgraph request failed (query: ${queryName}): ${String(err)}`, {
-        cause: err,
-      });
+      throw new Error(
+        `Subgraph request failed (query: ${queryName}): ${this.redact(String(err))}`,
+        { cause: err },
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -75,14 +137,16 @@ export class EnergyQuery {
       );
     }
 
-    const json = (await response.json()) as {
-      data?: T;
-      errors?: { message: string }[];
-    };
+    let json: { data?: T; errors?: { message: string }[] };
+    try {
+      json = (await response.json()) as typeof json;
+    } catch {
+      throw new Error(`Subgraph returned a non-JSON response for query ${queryName}`);
+    }
 
     if (json.errors?.length) {
       throw new Error(
-        `Subgraph query error (${queryName}): ${json.errors.map((e) => e.message).join(", ")}`,
+        `Subgraph query error (${queryName}): ${this.redact(json.errors.map((e) => e.message).join(", "))}`,
       );
     }
 
@@ -455,6 +519,106 @@ export class EnergyQuery {
       if (!result.hasMore) break;
       skip += first;
     }
+  }
+
+  /**
+   * Returns only **active** attestations (`replaced: false`).
+   *
+   * A replacement supersedes the attestation it `replaces`; both stay indexed.
+   * Summing a list that contains both counts the period twice, so any energy
+   * total built from attestations should use this method (or filter with
+   * `filterActiveAttestations`).
+   */
+  async getActiveAttestations(
+    filters: Omit<AttestationFilters, "replaced"> = {},
+  ): Promise<PageResult<SubgraphEnergyAttestation>> {
+    return this.getAttestations({ ...filters, replaced: false });
+  }
+
+  /** Async generator over every active attestation matching the filters. */
+  async *iterateActiveAttestations(
+    filters: Omit<AttestationFilters, "skip" | "replaced"> = {},
+  ): AsyncGenerator<SubgraphEnergyAttestation> {
+    yield* this.iterateAttestations({ ...filters, replaced: false });
+  }
+
+  /**
+   * Daily energy of a project in an arbitrary IANA time zone, computed from the
+   * `readings` of its active attestations (see `aggregateReadingsByDay`).
+   *
+   * Unlike `getDailySnapshots`, whose days are UTC days, this returns local
+   * calendar days, e.g. `timeZone: "America/Bogota"`.
+   *
+   * @param options.dateFrom - First local day to keep (`YYYY-MM-DD`, inclusive)
+   * @param options.dateTo - Last local day to keep (`YYYY-MM-DD`, inclusive)
+   */
+  async getDailyEnergy(
+    projectId: string,
+    options: { timeZone?: string; dateFrom?: string; dateTo?: string } = {},
+  ): Promise<AggregateReadingsResult> {
+    const attestations: SubgraphEnergyAttestation[] = [];
+    for await (const a of this.iterateActiveAttestations({ projectId })) attestations.push(a);
+
+    const result = aggregateReadingsByDay(attestations, { timeZone: options.timeZone });
+    const { dateFrom, dateTo } = options;
+    if (!dateFrom && !dateTo) return result;
+
+    const days = result.days.filter(
+      (d) => (!dateFrom || d.date >= dateFrom) && (!dateTo || d.date <= dateTo),
+    );
+    let totalWh = 0n;
+    for (const d of days) totalWh += d.wh;
+    return { days, totalWh, unresolved: result.unresolved };
+  }
+
+  /**
+   * Compares a project's subgraph data with the on-chain registry accumulators
+   * and reports every mismatch (it never throws on a mismatch).
+   *
+   * Checks the subgraph project total, the sum of the active attestations'
+   * `energyWh`, the sum of their `readings` and `lastToTimestamp` against the
+   * registry, and flags attestations whose `readings` are empty or do not add
+   * up to `energyWh`.
+   *
+   * @param chain - Anything exposing the registry getters; pass `sdk.read`.
+   */
+  async checkProjectIntegrity(
+    chain: OnChainTotalsReader,
+    projectId: string,
+  ): Promise<ProjectIntegrityReport> {
+    const project = await this.getProject(projectId);
+    if (!project) {
+      return {
+        projectId,
+        ok: false,
+        kind: "generator",
+        totals: {
+          onChainWh: 0n,
+          subgraphProjectWh: 0n,
+          activeAttestationsWh: 0n,
+          activeReadingsWh: 0n,
+        },
+        activeAttestationCount: 0,
+        issues: [
+          { code: "PROJECT_NOT_FOUND", message: `project ${projectId} is not in the subgraph` },
+        ],
+      };
+    }
+
+    const activeAttestations: SubgraphEnergyAttestation[] = [];
+    for await (const a of this.iterateActiveAttestations({ projectId })) activeAttestations.push(a);
+
+    const [totalGenerated, totalConsumed, lastTimestamp] = await Promise.all([
+      chain.getTotalGeneratedEnergy(BigInt(projectId)),
+      chain.getTotalConsumedEnergy(BigInt(projectId)),
+      chain.getProjectLastTimestamp(BigInt(projectId)),
+    ]);
+
+    return evaluateProjectIntegrity({
+      project,
+      activeAttestations,
+      onChain: { totalGenerated, totalConsumed, lastTimestamp },
+    });
   }
 
   // ---------------------------------------------------------------------------

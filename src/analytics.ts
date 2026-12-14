@@ -1,0 +1,357 @@
+import { ConfigurationError } from "./errors.js";
+import type { SubgraphEnergyAttestation } from "./query-types.js";
+
+/**
+ * Time zone of the subgraph `DailyEnergySnapshot` buckets.
+ *
+ * Snapshot days are **UTC calendar days** (`date` = `YYYY-MM-DD` of the UTC day
+ * that contains the start of a reading). They are NOT local days: a project in
+ * Colombia (UTC-5) sees its local day split across two UTC snapshots. Use
+ * {@link aggregateReadingsByDay} to build local-day series from the attestation
+ * readings instead.
+ */
+export const DAILY_SNAPSHOT_TIME_ZONE = "UTC";
+
+/** The attestation fields the aggregation helpers need (a subset of `SubgraphEnergyAttestation`). */
+export type ReadingsAttestation = Pick<
+  SubgraphEnergyAttestation,
+  "id" | "fromTimestamp" | "toTimestamp" | "energyWh" | "readings"
+> &
+  Partial<Pick<SubgraphEnergyAttestation, "replaced">>;
+
+/** Energy of one calendar day in the requested time zone. */
+export interface DailyEnergy {
+  /** `YYYY-MM-DD` in the requested time zone */
+  date: string;
+  /** Watt-hours of every reading that starts on that day */
+  wh: bigint;
+}
+
+export type UnresolvedReason =
+  /** The attestation carries energy but the subgraph has no readings for it, so it cannot be split into days. */
+  | "empty_readings"
+  /** `toTimestamp <= fromTimestamp`, the reading start times are undefined. */
+  | "invalid_period";
+
+export interface UnresolvedAttestation {
+  id: string;
+  energyWh: string;
+  reason: UnresolvedReason;
+}
+
+export interface AggregateReadingsOptions {
+  /**
+   * IANA time zone name, e.g. `"America/Bogota"`. Default: `"UTC"`, which
+   * reproduces the subgraph's daily snapshots.
+   */
+  timeZone?: string;
+  /**
+   * Include attestations flagged `replaced: true`. Default: `false`, because a
+   * replaced attestation is superseded by its replacement and counting both
+   * double counts the energy.
+   */
+  includeReplaced?: boolean;
+}
+
+export interface AggregateReadingsResult {
+  /** Days in ascending order. Days without readings are not included. */
+  days: DailyEnergy[];
+  /** Sum of `days[].wh` */
+  totalWh: bigint;
+  /**
+   * Attestations that could not be split into days. Their energy is NOT part
+   * of `days`/`totalWh`; surface it to the user instead of dropping it silently.
+   */
+  unresolved: UnresolvedAttestation[];
+}
+
+/** `true` unless the attestation has been superseded by a replacement. */
+export function isActiveAttestation(attestation: { replaced: boolean }): boolean {
+  return !attestation.replaced;
+}
+
+/**
+ * Drops replaced attestations. Use it on any list fetched without the
+ * `replaced: false` filter before summing energy.
+ */
+export function filterActiveAttestations<T extends { replaced: boolean }>(attestations: T[]): T[] {
+  return attestations.filter(isActiveAttestation);
+}
+
+/** Start of reading `index` (Unix seconds): `from + index * (to - from) / count`. */
+export function readingStartTimestamp(
+  fromTimestamp: bigint | number | string,
+  toTimestamp: bigint | number | string,
+  readingCount: number,
+  index: number,
+): bigint {
+  const from = BigInt(fromTimestamp);
+  const to = BigInt(toTimestamp);
+  return from + (BigInt(index) * (to - from)) / BigInt(readingCount);
+}
+
+/** `YYYY-MM-DD` of the UTC day containing a Unix timestamp (seconds). Same rule as the subgraph. */
+export function timestampToUtcDate(timestamp: bigint | number | string): string {
+  const ms = Number(BigInt(timestamp) * 1000n);
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getDayFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = formatterCache.get(timeZone);
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+    } catch {
+      throw new ConfigurationError(`Unknown IANA time zone: ${timeZone}`);
+    }
+    formatterCache.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+/** `YYYY-MM-DD` of the calendar day containing a Unix timestamp (seconds) in an IANA time zone. */
+export function timestampToDate(timestamp: bigint | number | string, timeZone = "UTC"): string {
+  const formatter = getDayFormatter(timeZone);
+  const parts = formatter.formatToParts(new Date(Number(BigInt(timestamp) * 1000n)));
+  let year = "";
+  let month = "";
+  let day = "";
+  for (const part of parts) {
+    if (part.type === "year") year = part.value;
+    else if (part.type === "month") month = part.value;
+    else if (part.type === "day") day = part.value;
+  }
+  return `${year.padStart(4, "0")}-${month}-${day}`;
+}
+
+/**
+ * Aggregates attestation readings into calendar days of an arbitrary IANA time
+ * zone (e.g. `America/Bogota`).
+ *
+ * Reading `i` of an attestation with `n` readings starts at
+ * `fromTimestamp + i * (toTimestamp - fromTimestamp) / n` and is assigned, in
+ * full, to the local day that contains its start. A reading that straddles
+ * local midnight is therefore not split.
+ *
+ * Replaced attestations are skipped unless `includeReplaced` is set. An
+ * attestation with energy but no `readings` cannot be resolved and is reported
+ * in `unresolved` rather than spread uniformly.
+ *
+ * @throws {ConfigurationError} If `timeZone` is not a valid IANA zone.
+ */
+export function aggregateReadingsByDay(
+  attestations: ReadingsAttestation[],
+  options: AggregateReadingsOptions = {},
+): AggregateReadingsResult {
+  const timeZone = options.timeZone ?? "UTC";
+  getDayFormatter(timeZone); // fail fast on an invalid zone, even with no attestations
+
+  const byDay = new Map<string, bigint>();
+  const unresolved: UnresolvedAttestation[] = [];
+
+  for (const attestation of attestations) {
+    if (attestation.replaced && !options.includeReplaced) continue;
+
+    const n = attestation.readings.length;
+    if (n === 0) {
+      if (BigInt(attestation.energyWh) > 0n) {
+        unresolved.push({
+          id: attestation.id,
+          energyWh: attestation.energyWh,
+          reason: "empty_readings",
+        });
+      }
+      continue;
+    }
+
+    const from = BigInt(attestation.fromTimestamp);
+    const to = BigInt(attestation.toTimestamp);
+    if (to <= from) {
+      unresolved.push({
+        id: attestation.id,
+        energyWh: attestation.energyWh,
+        reason: "invalid_period",
+      });
+      continue;
+    }
+
+    attestation.readings.forEach((reading, i) => {
+      const date = timestampToDate(readingStartTimestamp(from, to, n, i), timeZone);
+      byDay.set(date, (byDay.get(date) ?? 0n) + BigInt(reading));
+    });
+  }
+
+  const days = [...byDay.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([date, wh]) => ({ date, wh }));
+  let totalWh = 0n;
+  for (const d of days) totalWh += d.wh;
+
+  return { days, totalWh, unresolved };
+}
+
+// ---------------------------------------------------------------------------
+// Integrity check: subgraph vs on-chain registry
+// ---------------------------------------------------------------------------
+
+/** What the integrity check needs from the chain. `EnergySDK.read` satisfies it. */
+export interface OnChainTotalsReader {
+  getTotalGeneratedEnergy(projectId: number | bigint): Promise<bigint>;
+  getTotalConsumedEnergy(projectId: number | bigint): Promise<bigint>;
+  getProjectLastTimestamp(projectId: number | bigint): Promise<bigint>;
+}
+
+export type IntegrityIssueCode =
+  /** The project does not exist in the subgraph. */
+  | "PROJECT_NOT_FOUND"
+  /** Subgraph project total differs from the registry accumulator. */
+  | "SUBGRAPH_TOTAL_MISMATCH"
+  /** Sum of the active attestations' `energyWh` differs from the registry accumulator. */
+  | "ACTIVE_ATTESTATIONS_TOTAL_MISMATCH"
+  /** Sum of the active attestations' `readings` differs from the registry accumulator. */
+  | "READINGS_TOTAL_MISMATCH"
+  /** An attestation's `readings` do not add up to its `energyWh`. */
+  | "ATTESTATION_READINGS_SUM_MISMATCH"
+  /** An attestation has energy but the subgraph holds no readings for it. */
+  | "ATTESTATION_READINGS_EMPTY"
+  /** Subgraph `lastToTimestamp` differs from the registry's last timestamp. */
+  | "LAST_TIMESTAMP_MISMATCH";
+
+export interface IntegrityIssue {
+  code: IntegrityIssueCode;
+  message: string;
+  /** Attestation UID when the issue concerns one attestation */
+  attestationId?: string;
+  /** Value found in the subgraph (as decimal string) */
+  subgraph?: string;
+  /** Value found on-chain (as decimal string) */
+  onChain?: string;
+}
+
+export interface ProjectIntegrityReport {
+  projectId: string;
+  /** `true` when no issue was found */
+  ok: boolean;
+  /** Which on-chain accumulator applies: consumer projects accumulate consumed energy. */
+  kind: "generator" | "consumer";
+  totals: {
+    onChainWh: bigint;
+    subgraphProjectWh: bigint;
+    activeAttestationsWh: bigint;
+    activeReadingsWh: bigint;
+  };
+  activeAttestationCount: number;
+  issues: IntegrityIssue[];
+}
+
+/** Inputs of {@link evaluateProjectIntegrity}; all already fetched. */
+export interface ProjectIntegrityInput {
+  project: {
+    id: string;
+    totalGeneratedWh: string;
+    totalConsumedWh: string;
+    lastToTimestamp: string;
+    energyType: { id: string } | null;
+  };
+  /** Active attestations only (`replaced: false`). */
+  activeAttestations: ReadingsAttestation[];
+  onChain: {
+    totalGenerated: bigint;
+    totalConsumed: bigint;
+    lastTimestamp: bigint;
+  };
+}
+
+/**
+ * Pure comparison of a project's subgraph data with its on-chain accumulators.
+ * Reports every mismatch instead of throwing, so callers can alert on it.
+ */
+export function evaluateProjectIntegrity(input: ProjectIntegrityInput): ProjectIntegrityReport {
+  const { project, activeAttestations, onChain } = input;
+  const kind = project.energyType === null ? "consumer" : "generator";
+  const onChainWh = kind === "consumer" ? onChain.totalConsumed : onChain.totalGenerated;
+  const subgraphProjectWh = BigInt(
+    kind === "consumer" ? project.totalConsumedWh : project.totalGeneratedWh,
+  );
+
+  const issues: IntegrityIssue[] = [];
+  let activeAttestationsWh = 0n;
+  let activeReadingsWh = 0n;
+
+  for (const attestation of activeAttestations) {
+    const energy = BigInt(attestation.energyWh);
+    activeAttestationsWh += energy;
+    let readingsSum = 0n;
+    for (const r of attestation.readings) readingsSum += BigInt(r);
+    activeReadingsWh += readingsSum;
+
+    if (attestation.readings.length === 0) {
+      if (energy > 0n) {
+        issues.push({
+          code: "ATTESTATION_READINGS_EMPTY",
+          message: `attestation ${attestation.id} has ${energy} Wh but no readings in the subgraph`,
+          attestationId: attestation.id,
+          subgraph: "0",
+          onChain: energy.toString(),
+        });
+      }
+    } else if (readingsSum !== energy) {
+      issues.push({
+        code: "ATTESTATION_READINGS_SUM_MISMATCH",
+        message: `attestation ${attestation.id}: readings sum ${readingsSum} Wh != energyWh ${energy}`,
+        attestationId: attestation.id,
+        subgraph: readingsSum.toString(),
+        onChain: energy.toString(),
+      });
+    }
+  }
+
+  if (subgraphProjectWh !== onChainWh) {
+    issues.push({
+      code: "SUBGRAPH_TOTAL_MISMATCH",
+      message: `subgraph project total ${subgraphProjectWh} Wh != on-chain ${onChainWh} Wh`,
+      subgraph: subgraphProjectWh.toString(),
+      onChain: onChainWh.toString(),
+    });
+  }
+  if (activeAttestationsWh !== onChainWh) {
+    issues.push({
+      code: "ACTIVE_ATTESTATIONS_TOTAL_MISMATCH",
+      message: `sum of active attestations ${activeAttestationsWh} Wh != on-chain ${onChainWh} Wh`,
+      subgraph: activeAttestationsWh.toString(),
+      onChain: onChainWh.toString(),
+    });
+  }
+  if (activeReadingsWh !== onChainWh) {
+    issues.push({
+      code: "READINGS_TOTAL_MISMATCH",
+      message: `sum of active attestation readings ${activeReadingsWh} Wh != on-chain ${onChainWh} Wh`,
+      subgraph: activeReadingsWh.toString(),
+      onChain: onChainWh.toString(),
+    });
+  }
+  if (BigInt(project.lastToTimestamp) !== onChain.lastTimestamp) {
+    issues.push({
+      code: "LAST_TIMESTAMP_MISMATCH",
+      message: `subgraph lastToTimestamp ${project.lastToTimestamp} != on-chain ${onChain.lastTimestamp}`,
+      subgraph: project.lastToTimestamp,
+      onChain: onChain.lastTimestamp.toString(),
+    });
+  }
+
+  return {
+    projectId: project.id,
+    ok: issues.length === 0,
+    kind,
+    totals: { onChainWh, subgraphProjectWh, activeAttestationsWh, activeReadingsWh },
+    activeAttestationCount: activeAttestations.length,
+    issues,
+  };
+}

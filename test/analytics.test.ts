@@ -1,0 +1,227 @@
+import { describe, it, expect } from "vitest";
+import {
+  aggregateReadingsByDay,
+  evaluateProjectIntegrity,
+  filterActiveAttestations,
+  isActiveAttestation,
+  readingStartTimestamp,
+  timestampToDate,
+  timestampToUtcDate,
+  type ReadingsAttestation,
+} from "../src/analytics.js";
+import { ConfigurationError } from "../src/errors.js";
+
+// 2024-01-01T05:00:00Z = 2024-01-01T00:00 in America/Bogota (UTC-5, no DST)
+const JAN1_BOGOTA = 1704085200;
+const DAY = 86400;
+
+function att(over: Partial<ReadingsAttestation> & { id: string }): ReadingsAttestation {
+  return {
+    fromTimestamp: String(JAN1_BOGOTA),
+    toTimestamp: String(JAN1_BOGOTA + 3 * DAY),
+    energyWh: "60",
+    readings: ["10", "20", "30"],
+    replaced: false,
+    ...over,
+  };
+}
+
+describe("active attestation helpers", () => {
+  it("filters replaced attestations", () => {
+    const list = [att({ id: "a", replaced: true }), att({ id: "b" })];
+    expect(isActiveAttestation({ replaced: true })).toBe(false);
+    expect(isActiveAttestation({ replaced: false })).toBe(true);
+    expect(filterActiveAttestations(list as { replaced: boolean }[]).length).toBe(1);
+  });
+});
+
+describe("timestamp helpers", () => {
+  it("readingStartTimestamp spreads readings evenly", () => {
+    expect(readingStartTimestamp(100, 400, 3, 0)).toBe(100n);
+    expect(readingStartTimestamp("100", "400", 3, 2)).toBe(300n);
+  });
+
+  it("timestampToUtcDate uses UTC", () => {
+    expect(timestampToUtcDate(JAN1_BOGOTA)).toBe("2024-01-01");
+    expect(timestampToUtcDate(JAN1_BOGOTA - 1)).toBe("2024-01-01");
+    expect(timestampToUtcDate(JAN1_BOGOTA + 19 * 3600)).toBe("2024-01-02");
+  });
+
+  it("timestampToDate converts to an IANA zone", () => {
+    expect(timestampToDate(JAN1_BOGOTA, "America/Bogota")).toBe("2024-01-01");
+    expect(timestampToDate(JAN1_BOGOTA - 1, "America/Bogota")).toBe("2023-12-31");
+    expect(timestampToDate(JAN1_BOGOTA - 1)).toBe("2024-01-01");
+  });
+
+  it("rejects an unknown time zone", () => {
+    expect(() => timestampToDate(0, "Mars/Olympus")).toThrow(ConfigurationError);
+  });
+});
+
+describe("aggregateReadingsByDay", () => {
+  it("daily readings starting 05:00Z map 1:1 to Bogota days", () => {
+    const r = aggregateReadingsByDay([att({ id: "a" })], { timeZone: "America/Bogota" });
+    expect(r.days).toEqual([
+      { date: "2024-01-01", wh: 10n },
+      { date: "2024-01-02", wh: 20n },
+      { date: "2024-01-03", wh: 30n },
+    ]);
+    expect(r.totalWh).toBe(60n);
+    expect(r.unresolved).toEqual([]);
+  });
+
+  it("UTC default reproduces the UTC-day bucket of the start", () => {
+    const r = aggregateReadingsByDay([att({ id: "a" })]);
+    expect(r.days.map((d) => d.date)).toEqual(["2024-01-01", "2024-01-02", "2024-01-03"]);
+  });
+
+  it("hourly readings split a UTC day across two Bogota days", () => {
+    // 48 hourly readings of 1 Wh starting 2024-01-01T00:00Z
+    const from = JAN1_BOGOTA - 5 * 3600;
+    const r = aggregateReadingsByDay(
+      [
+        att({
+          id: "h",
+          fromTimestamp: String(from),
+          toTimestamp: String(from + 48 * 3600),
+          energyWh: "48",
+          readings: Array<string>(48).fill("1"),
+        }),
+      ],
+      { timeZone: "America/Bogota" },
+    );
+    expect(r.days).toEqual([
+      { date: "2023-12-31", wh: 5n },
+      { date: "2024-01-01", wh: 24n },
+      { date: "2024-01-02", wh: 19n },
+    ]);
+    expect(r.totalWh).toBe(48n);
+  });
+
+  it("skips replaced attestations unless includeReplaced", () => {
+    const list = [
+      att({ id: "old", replaced: true }),
+      att({ id: "new", readings: ["1", "1", "1"] }),
+    ];
+    expect(aggregateReadingsByDay(list).totalWh).toBe(3n);
+    expect(aggregateReadingsByDay(list, { includeReplaced: true }).totalWh).toBe(63n);
+  });
+
+  it("reports attestations with energy but no readings as unresolved", () => {
+    const r = aggregateReadingsByDay([
+      att({ id: "e", readings: [], energyWh: "500" }),
+      att({ id: "zero", readings: [], energyWh: "0" }),
+    ]);
+    expect(r.days).toEqual([]);
+    expect(r.unresolved).toEqual([{ id: "e", energyWh: "500", reason: "empty_readings" }]);
+  });
+
+  it("reports an inverted period as unresolved", () => {
+    const r = aggregateReadingsByDay([att({ id: "bad", toTimestamp: String(JAN1_BOGOTA) })]);
+    expect(r.unresolved[0]?.reason).toBe("invalid_period");
+  });
+
+  it("merges several attestations into the same day and sorts ascending", () => {
+    const later = att({
+      id: "later",
+      fromTimestamp: String(JAN1_BOGOTA + DAY),
+      toTimestamp: String(JAN1_BOGOTA + 2 * DAY),
+      readings: ["5"],
+      energyWh: "5",
+    });
+    const r = aggregateReadingsByDay([later, att({ id: "a" })], { timeZone: "America/Bogota" });
+    expect(r.days.map((d) => d.date)).toEqual(["2024-01-01", "2024-01-02", "2024-01-03"]);
+    expect(r.days[1]?.wh).toBe(25n);
+  });
+
+  it("validates the time zone even with no attestations", () => {
+    expect(() => aggregateReadingsByDay([], { timeZone: "Nope/Nope" })).toThrow(ConfigurationError);
+  });
+
+  it("handles values beyond Number.MAX_SAFE_INTEGER", () => {
+    const big = "90071992547409930000";
+    const r = aggregateReadingsByDay([
+      att({ id: "big", readings: [big], energyWh: big, toTimestamp: String(JAN1_BOGOTA + DAY) }),
+    ]);
+    expect(r.totalWh).toBe(BigInt(big));
+  });
+});
+
+describe("evaluateProjectIntegrity", () => {
+  const project = {
+    id: "25",
+    totalGeneratedWh: "60",
+    totalConsumedWh: "0",
+    lastToTimestamp: String(JAN1_BOGOTA + 3 * DAY),
+    energyType: { id: "1" },
+  };
+  const onChain = {
+    totalGenerated: 60n,
+    totalConsumed: 0n,
+    lastTimestamp: BigInt(JAN1_BOGOTA + 3 * DAY),
+  };
+
+  it("is ok when everything agrees", () => {
+    const r = evaluateProjectIntegrity({
+      project,
+      activeAttestations: [att({ id: "a" })],
+      onChain,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.issues).toEqual([]);
+    expect(r.kind).toBe("generator");
+    expect(r.totals.onChainWh).toBe(60n);
+  });
+
+  it("flags empty readings on an attestation with energy", () => {
+    const r = evaluateProjectIntegrity({
+      project,
+      activeAttestations: [att({ id: "a", readings: [] })],
+      onChain,
+    });
+    const codes = r.issues.map((i) => i.code);
+    expect(r.ok).toBe(false);
+    expect(codes).toContain("ATTESTATION_READINGS_EMPTY");
+    expect(codes).toContain("READINGS_TOTAL_MISMATCH");
+    expect(codes).not.toContain("ACTIVE_ATTESTATIONS_TOTAL_MISMATCH");
+  });
+
+  it("flags readings that do not add up to energyWh", () => {
+    const r = evaluateProjectIntegrity({
+      project,
+      activeAttestations: [att({ id: "a", readings: ["10", "20", "20"] })],
+      onChain,
+    });
+    expect(r.issues.map((i) => i.code)).toContain("ATTESTATION_READINGS_SUM_MISMATCH");
+  });
+
+  it("flags subgraph vs chain total and timestamp mismatches", () => {
+    const r = evaluateProjectIntegrity({
+      project: { ...project, totalGeneratedWh: "50", lastToTimestamp: "1" },
+      activeAttestations: [att({ id: "a" })],
+      onChain,
+    });
+    const codes = r.issues.map((i) => i.code);
+    expect(codes).toContain("SUBGRAPH_TOTAL_MISMATCH");
+    expect(codes).toContain("LAST_TIMESTAMP_MISMATCH");
+  });
+
+  it("flags a double counted replacement (active sum above chain)", () => {
+    const r = evaluateProjectIntegrity({
+      project,
+      activeAttestations: [att({ id: "a" }), att({ id: "dup" })],
+      onChain,
+    });
+    expect(r.issues.map((i) => i.code)).toContain("ACTIVE_ATTESTATIONS_TOTAL_MISMATCH");
+  });
+
+  it("uses the consumed accumulator for consumer projects", () => {
+    const r = evaluateProjectIntegrity({
+      project: { ...project, energyType: null, totalGeneratedWh: "0", totalConsumedWh: "60" },
+      activeAttestations: [att({ id: "a" })],
+      onChain: { ...onChain, totalGenerated: 0n, totalConsumed: 60n },
+    });
+    expect(r.kind).toBe("consumer");
+    expect(r.ok).toBe(true);
+  });
+});

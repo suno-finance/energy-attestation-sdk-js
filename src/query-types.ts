@@ -126,10 +126,22 @@ export interface SubgraphEnergyAttestation {
   energyWh: string;
   attester: string;
   metadataURI: string | null;
-  /** Individual readings in watt-hours (each as string) */
+  /**
+   * Individual readings in watt-hours (each as string). Reading `i` starts at
+   * `fromTimestamp + i * (toTimestamp - fromTimestamp) / readings.length`.
+   * Empty on attestations indexed by a subgraph version that did not decode
+   * the readings of a replacement: see `checkProjectIntegrity`.
+   */
   readings: string[];
+  /**
+   * `true` when a later attestation replaced this one. A replaced attestation
+   * stays in the subgraph but its energy is superseded: exclude it from totals
+   * (`getActiveAttestations`, or `replaced: false`).
+   */
   replaced: boolean;
+  /** The attestation that superseded this one (set when `replaced`) */
   replacedBy: { id: string } | null;
+  /** The attestation this one supersedes (set on replacements) */
   replaces: { id: string } | null;
   blockTimestamp: string;
   blockNumber: string;
@@ -138,10 +150,15 @@ export interface SubgraphEnergyAttestation {
   energyType: { id: string; name: string } | null;
 }
 
+/**
+ * Daily energy bucket. Days are **UTC** calendar days (see
+ * `DAILY_SNAPSHOT_TIME_ZONE`), not local days; for a local-day series use
+ * `EnergyQuery.getDailyEnergy` / `aggregateReadingsByDay`.
+ */
 export interface SubgraphDailySnapshot {
   /** Format: "{projectId}-{YYYY-MM-DD}" */
   id: string;
-  /** Date in YYYY-MM-DD format */
+  /** UTC date in YYYY-MM-DD format */
   date: string;
   /** Unix timestamp of day start */
   timestamp: string;
@@ -230,7 +247,11 @@ export interface AttestationFilters {
   projectIds?: string[];
   /** Filter by attester address */
   attester?: string;
-  /** Filter by replacement status. Use false to get only active attestations. */
+  /**
+   * Filter by replacement status. Omitted = both replaced and active, so
+   * summing the result double counts replaced periods. Use `false` (or
+   * `getActiveAttestations`) to get only active attestations.
+   */
   replaced?: boolean;
   /** Minimum fromTimestamp in Unix seconds (as string) */
   fromTimestamp_gte?: string;
@@ -254,7 +275,7 @@ export interface DailySnapshotFilters {
    * snapshots in one query (e.g. protocol-wide charts), usually with a date range.
    */
   projectId?: string;
-  /** Start date in YYYY-MM-DD format (inclusive) */
+  /** Start UTC date in YYYY-MM-DD format (inclusive) */
   dateFrom?: string;
   /** End date in YYYY-MM-DD format (inclusive) */
   dateTo?: string;
