@@ -105,17 +105,28 @@ type IntegritySnapshot =
 const DAY_MARGIN_SECONDS = 86_400n;
 
 /**
- * `true` for an ethers CALL_EXCEPTION that carries no revert data: what a v1 registry proxy
- * returns for a function it does not have (`isWatcherSuspended`). Anything else (transport
- * errors, pruned-state errors) is NOT this and must propagate so the block-pinning logic sees it.
+ * `true` only for a genuine EVM revert with no revert data: what a v1 registry proxy returns for
+ * a function it does not have (`isWatcherSuspended`). ethers v6 turns ANY JSON-RPC error on
+ * `eth_call` (missing trie node, header not found, rate limit...) into a CALL_EXCEPTION with
+ * null data, so the code alone is not enough: the error text must say "revert" and must not be a
+ * pruned-state error. Anything else returns `false` and is rethrown, so the block-pinning logic
+ * and the caller see it instead of it being reported as "v1, not suspended".
  */
 function isMissingFunctionRevert(err: unknown): boolean {
-  const e = err as { code?: string; data?: string | null } | null;
-  return (
-    !!e &&
-    e.code === "CALL_EXCEPTION" &&
-    (e.data === undefined || e.data === null || e.data === "0x")
+  const e = err as {
+    code?: string;
+    data?: string | null;
+    reason?: unknown;
+    shortMessage?: unknown;
+    info?: { error?: { message?: unknown } };
+  } | null;
+  if (!e || e.code !== "CALL_EXCEPTION") return false;
+  if (!(e.data === undefined || e.data === null || e.data === "0x")) return false;
+  if (pinUnavailableReason(err)) return false;
+  const texts = [e.reason, e.shortMessage, e.info?.error?.message].filter(
+    (t): t is string => typeof t === "string",
   );
+  return texts.some((t) => /revert/i.test(t));
 }
 
 /**
@@ -456,15 +467,18 @@ export class EnergyQuery {
    *
    * Requires a subgraph deployment with registry v2 support (fields `Watcher.suspended`,
    * `suspendedReason`, `suspendedAt`, `pendingOwner`, `suspensions`). Older deployments reject
-   * the query with a GraphQL error ("has no field `suspended`"), which is rethrown as is.
+   * the query with a GraphQL "has no field" error, which is mapped to a clear `Error`
+   * ("this subgraph deployment predates registry v2 suspension fields").
    * For the live on-chain flag use `sdk.read.isWatcherSuspended`.
    *
    * Protocol-wide totals in the subgraph (`getProtocol`, `getEnergyTypes`) exclude suspended
    * watchers; every per-watcher, per-project and per-attestation figure keeps its value.
    */
   async getWatcherSuspension(watcherId: string): Promise<SubgraphWatcherSuspension | null> {
-    const data = await this.query<{ watcher: SubgraphWatcherSuspension | null }>(
-      `query GetWatcherSuspension($id: ID!) {
+    let data: { watcher: SubgraphWatcherSuspension | null };
+    try {
+      data = await this.query<{ watcher: SubgraphWatcherSuspension | null }>(
+        `query GetWatcherSuspension($id: ID!) {
         watcher(id: $id) {
           id
           suspended
@@ -483,8 +497,20 @@ export class EnergyQuery {
           }
         }
       }`,
-      { id: watcherId },
-    );
+        { id: watcherId },
+      );
+    } catch (err) {
+      if (
+        /\bno field\b[^|]*\b(suspended|suspendedReason|suspendedAt|pendingOwner|suspensions)\b/i.test(
+          String((err as Error)?.message),
+        )
+      ) {
+        throw new Error(
+          "this subgraph deployment predates registry v2 suspension fields (Watcher.suspended); use a deployment with registry v2 support",
+        );
+      }
+      throw err;
+    }
     return data.watcher;
   }
 

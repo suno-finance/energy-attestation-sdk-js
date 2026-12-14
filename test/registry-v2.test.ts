@@ -298,6 +298,8 @@ describe("WatcherModule v2 write helpers", () => {
     expect(await mod.estimateSuspendWatcherGas(5, "r")).toBe(52_000n);
     expect(await mod.estimateUnsuspendWatcherGas(5)).toBe(30_000n);
     expect(getMock(ctx.registry, "suspendWatcher").estimateGas).toHaveBeenCalledWith(5, "r");
+    expect(getMock(ctx.registry, "acceptWatcherOwnership").estimateGas).toHaveBeenCalledWith(5);
+    expect(getMock(ctx.registry, "unsuspendWatcher").estimateGas).toHaveBeenCalledWith(5);
 
     getMock(ctx.registry, "unsuspendWatcher").estimateGas.mockRejectedValue({
       data: encodeRegistryError("WatcherNotSuspended", [5]),
@@ -407,6 +409,19 @@ describe("ReadModule v2 views", () => {
       toTimestamp: 0n,
       energyWh: 0n,
       exists: false,
+    });
+  });
+
+  it("getAttestationRecord reports exists=true for a zero-energy period", async () => {
+    const ctx = createMockContext();
+    getMock(ctx.registry, "getAttestationRecord").mockResolvedValue({
+      toTimestamp: 1_704_258_000n,
+      energyWh: 0n,
+    });
+    expect(await new ReadModule(ctx).getAttestationRecord(UID)).toEqual({
+      toTimestamp: 1_704_258_000n,
+      energyWh: 0n,
+      exists: true,
     });
   });
 
@@ -542,13 +557,17 @@ describe("integrity check and suspension", () => {
     expect(report.ok).toBe(true);
   });
 
-  it("treats a v1 registry (CALL_EXCEPTION without data) as unknown, not as an error", async () => {
+  const callException = (message: string, extra: Record<string, unknown> = {}) =>
+    Object.assign(new Error(message), { code: "CALL_EXCEPTION", data: null, ...extra });
+
+  it("treats a genuine empty revert (v1 registry) as unknown, not as an error", async () => {
     stubSubgraph();
     const report = await q().checkProjectIntegrity(
       chain(async () => {
-        throw Object.assign(new Error("missing revert data"), {
-          code: "CALL_EXCEPTION",
-          data: null,
+        throw callException("execution reverted (no data present; likely require(false))", {
+          shortMessage: "execution reverted (no data present; likely require(false))",
+          reason: null,
+          info: { error: { message: "execution reverted" } },
         });
       }),
       "25",
@@ -557,12 +576,46 @@ describe("integrity check and suspension", () => {
     expect(report.ok).toBe(true);
   });
 
-  it("does not swallow other errors from the suspension read", async () => {
+  it.each([
+    ["missing trie node", { info: { error: { message: "missing trie node abc (path )" } } }],
+    ["header not found", { info: { error: { message: "header not found" } } }],
+    [
+      "rate limit",
+      {
+        shortMessage: "could not coalesce error",
+        info: { error: { message: "rate limit exceeded" } },
+      },
+    ],
+  ])("does not report %s as v1 (ethers CALL_EXCEPTION with null data)", async (_n, extra) => {
+    stubSubgraph();
+    const err = callException("missing revert data", extra);
+    let calls = 0;
+    // pin errors are retried by the pinning logic; every other one must propagate
+    const c = chain(async () => {
+      calls++;
+      throw err;
+    });
+    const result = await q()
+      .checkProjectIntegrity(c, "25")
+      .then(
+        (r) => ({ r }),
+        (e: unknown) => ({ e }),
+      );
+    if ("r" in result) {
+      // pin-unavailable errors end in an un-pinned retry that also fails: must not happen silently
+      expect(result.r.watcherSuspended).toBeUndefined();
+      throw new Error("expected the error to propagate");
+    }
+    expect(result.e).toBe(err);
+    expect(calls).toBeGreaterThan(0);
+  });
+
+  it("propagates a rate-limit error from the suspension read", async () => {
     stubSubgraph();
     await expect(
       q().checkProjectIntegrity(
         chain(async () => {
-          throw new Error("429 too many requests");
+          throw Object.assign(new Error("429 too many requests"), { code: "SERVER_ERROR" });
         }),
         "25",
       ),
@@ -636,7 +689,7 @@ describe("EnergyQuery.getWatcherSuspension", () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body.variables).toEqual({ id: "3" });
     expect(body.query).toContain("suspended");
-    expect(body.query).toContain("suspensions(");
+    expect(body.query).toMatch(/suspensions\(orderBy: suspendedAt, orderDirection: asc/);
   });
 
   it("returns null for an unknown watcher", async () => {
@@ -644,5 +697,37 @@ describe("EnergyQuery.getWatcherSuspension", () => {
     expect(
       await new EnergyQuery({ network: Network.POLYGON }).getWatcherSuspension("999"),
     ).toBeNull();
+  });
+
+  it("maps a missing-field GraphQL error to a clear message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: vi.fn().mockResolvedValue({
+          errors: [{ message: "Type `Watcher` has no field `suspended`" }],
+        }),
+      }),
+    );
+    await expect(
+      new EnergyQuery({ network: Network.POLYGON }).getWatcherSuspension("3"),
+    ).rejects.toThrow("predates registry v2 suspension fields");
+  });
+
+  it("rethrows other query errors unchanged", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: vi.fn().mockResolvedValue({ errors: [{ message: "indexing error" }] }),
+      }),
+    );
+    await expect(
+      new EnergyQuery({ network: Network.POLYGON }).getWatcherSuspension("3"),
+    ).rejects.toThrow("indexing error");
   });
 });
