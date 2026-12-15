@@ -22,7 +22,7 @@ Thank you for your interest in contributing. This document covers everything you
 
 ### Prerequisites
 
-- Node.js >= 22.12 to develop and run the tests (vitest 5 requires it; CI uses Node 22). The published package itself still supports Node >= 18.
+- Node.js ^22.12 || ^24 || >=26 to develop and run the tests (vitest 5 requires it; CI uses Node 22). The published package itself still supports Node >= 18.
 - npm >= 9
 - An ethers.js v6 compatible environment
 
