@@ -35,6 +35,7 @@ export {
   ConfigurationError,
   ContractRevertError,
   TransactionError,
+  ReceiptTimeoutError,
   ContractErrorCode,
   SubgraphSuspensionFieldsMissingError,
   describeContractError,

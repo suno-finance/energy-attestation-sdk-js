@@ -12,7 +12,7 @@ import { encodeAttestationData, decodeAttestationData, computeToTimestamp } from
 import { DEFAULT_ZERO_PERIOD_METHOD, TOPIC0_ATTESTED } from "../constants.js";
 import { findEventLog, findAllEventLogs } from "../utils/events.js";
 import { decodeContractError, ConfigurationError } from "../errors.js";
-import { getTxOverrides, txHashOf } from "../utils/transaction.js";
+import { getTxOverrides, txHashOf, waitForReceipt, type TxReceipt } from "../utils/transaction.js";
 
 const UINT64_MAX = (1n << 64n) - 1n;
 
@@ -76,7 +76,7 @@ async function submitAttestation(
     );
     sentHash = txHashOf(tx);
 
-    const receipt = await tx.wait();
+    const receipt = await waitForReceipt<TxReceipt>(tx, ctx);
 
     const attestedLog = findEventLog(receipt, ctx.eas.interface, TOPIC0_ATTESTED);
     const uid = attestedLog ? (attestedLog.args.uid as string) : "";
@@ -226,7 +226,7 @@ export class AttestationModule {
         overrides,
       );
       sentHash = txHashOf(revokeTx);
-      await revokeTx.wait();
+      await waitForReceipt(revokeTx, this.ctx);
     } catch (error) {
       throw decodeContractError(
         error,
@@ -292,7 +292,7 @@ export class AttestationModule {
         overrides,
       );
       sentHash = txHashOf(tx);
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt<TxReceipt>(tx, this.ctx);
 
       const uids = findAllEventLogs(receipt, this.ctx.eas.interface, TOPIC0_ATTESTED).map(
         (p) => p.args.uid as string,
@@ -424,7 +424,7 @@ export class AttestationModule {
         overrides,
       );
       sentHash = txHashOf(tx);
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt<TxReceipt>(tx, this.ctx);
       return { txHash: receipt.hash as string };
     } catch (error) {
       throw decodeContractError(

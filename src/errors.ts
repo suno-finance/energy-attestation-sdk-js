@@ -213,12 +213,36 @@ export class TransactionError extends EnergySDKError {
   }
 }
 
+/**
+ * Thrown by a write when `tx.receiptTimeoutMs` elapsed before the receipt arrived. It is a
+ * `TransactionError` whose `txHash` is the hash of the transaction that was being waited for:
+ * the transaction was broadcast and **may still be mined**. Look it up
+ * (`provider.getTransactionReceipt(txHash)`) before sending the call again.
+ */
+export class ReceiptTimeoutError extends TransactionError {
+  constructor(
+    txHash: string | undefined,
+    public readonly timeoutMs: number,
+    originalError?: unknown,
+  ) {
+    super(
+      `Timed out after ${timeoutMs} ms waiting for the receipt of transaction ${txHash ?? "(hash unknown)"}; it was broadcast and may still be mined: check it before sending again`,
+      originalError,
+      txHash,
+    );
+    this.name = "ReceiptTimeoutError";
+  }
+}
+
 export function decodeContractError(
   error: unknown,
   registryInterface: Interface,
   resolverInterface: Interface,
   txHash?: string,
 ): ContractRevertError | TransactionError {
+  // Already an SDK error (for example a ReceiptTimeoutError): keep it as it is.
+  if (error instanceof ContractRevertError || error instanceof TransactionError) return error;
+
   const err = error as { data?: string; message?: string };
   const data = err.data;
 

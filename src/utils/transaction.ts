@@ -1,6 +1,6 @@
 import type { SDKContext } from "../types.js";
 import { parseUnits } from "ethers";
-import { decodeContractError } from "../errors.js";
+import { decodeContractError, ReceiptTimeoutError } from "../errors.js";
 
 export interface TxReceipt {
   hash: string;
@@ -49,14 +49,61 @@ export async function getTxOverrides(ctx: SDKContext): Promise<TxOverrides> {
   };
 }
 
+/** A sent transaction as the SDK uses it (an ethers `ContractTransactionResponse` fits). */
+export interface SentTx<R> {
+  hash?: string;
+  wait(confirms?: number, timeout?: number): Promise<R>;
+}
+
+function notifySent(ctx: SDKContext, hash: string): void {
+  const cb = ctx.tx.onTransactionSent;
+  if (!cb) return;
+  try {
+    const result: unknown = cb(hash);
+    if (result instanceof Promise) result.catch(() => undefined);
+  } catch {
+    // A failing hook must not break a write whose transaction is already broadcast.
+  }
+}
+
+/**
+ * Reports the transaction hash through `ctx.tx.onTransactionSent`, then waits for the receipt.
+ * Without `ctx.tx.receiptTimeoutMs` this is exactly `tx.wait()`. With it, the wait is bounded
+ * and a timeout throws `ReceiptTimeoutError` (a `TransactionError` carrying the hash).
+ */
+export async function waitForReceipt<R>(tx: SentTx<R>, ctx: SDKContext): Promise<R> {
+  const hash = txHashOf(tx);
+  if (hash !== undefined) notifySent(ctx, hash);
+  const timeoutMs = ctx.tx.receiptTimeoutMs;
+  if (timeoutMs === undefined) return tx.wait();
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ReceiptTimeoutError(hash, timeoutMs)), timeoutMs);
+  });
+  // Passing the timeout to ethers as well lets it stop polling for the receipt.
+  const wait = tx.wait(undefined, timeoutMs).catch((error: unknown) => {
+    if ((error as { code?: unknown } | null)?.code === "TIMEOUT") {
+      throw new ReceiptTimeoutError(hash, timeoutMs, error);
+    }
+    throw error;
+  });
+  try {
+    return await Promise.race([wait, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Executes a contract call, waits for the transaction receipt, and returns it.
  * Wraps contract errors into typed SDK errors via `decodeContractError`.
  * Retries transient failures up to `ctx.tx.retryCount` times with exponential backoff.
- * Does not retry when the error has a `.data` field (deterministic contract revert).
+ * Does not retry when the error has a `.data` field (deterministic contract revert), nor after a
+ * receipt timeout (the transaction may still be mined).
  */
 export async function sendTx(
-  call: (overrides?: TxOverrides) => Promise<{ wait(): Promise<TxReceipt>; hash?: string }>,
+  call: (overrides?: TxOverrides) => Promise<SentTx<TxReceipt>>,
   ctx: SDKContext,
 ): Promise<TxReceipt> {
   const maxAttempts = 1 + (ctx.tx.retryCount ?? 0);
@@ -72,8 +119,10 @@ export async function sendTx(
       const overrides = await getTxOverrides(ctx);
       const tx = await call(overrides);
       sentHash = txHashOf(tx) ?? sentHash;
-      return (await tx.wait()) as TxReceipt;
+      return await waitForReceipt(tx, ctx);
     } catch (error) {
+      // Never retry a receipt timeout: the transaction may still be mined.
+      if (error instanceof ReceiptTimeoutError) throw error;
       // Don't retry deterministic contract reverts (they have encoded error data).
       if (error != null && typeof error === "object" && "data" in error) {
         throw decodeContractError(error, ctx.registryInterface, ctx.resolverInterface, sentHash);

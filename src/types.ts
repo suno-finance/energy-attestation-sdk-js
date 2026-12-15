@@ -196,7 +196,7 @@ export interface SDKContext {
   resolverInterface: Interface;
   signer: AbstractSigner;
   provider: Provider;
-  tx: Required<TxFeeConfig>;
+  tx: ResolvedTxConfig;
   gasStrategy: "eip1559" | "legacy";
 }
 
@@ -209,4 +209,25 @@ export interface TxFeeConfig {
   retryCount?: number;
   /** Delay in ms between retries, doubles on each attempt (default: 1000). */
   retryDelayMs?: number;
+  /**
+   * Called with the transaction hash as soon as the node accepts each transaction, before the
+   * SDK waits for its receipt. Store it so you can look the transaction up if the wait fails.
+   * Called once per broadcast: twice for `overwriteAttestation` (replacement, then revoke) and
+   * once per attempt with `retryCount > 0`. Not awaited; anything it throws (or rejects with) is
+   * ignored, so it cannot break the write. Default: none.
+   */
+  onTransactionSent?: (txHash: string) => void;
+  /**
+   * Maximum time in ms to wait for each receipt. When it elapses the write throws a
+   * `TransactionError` with the transaction's `txHash`; the transaction may still be mined, so
+   * check it before sending again. A receipt timeout is never retried. Must be a positive
+   * integer. Default: none (wait without limit, as before).
+   */
+  receiptTimeoutMs?: number;
 }
+
+/** The SDK's resolved write policy: fee and retry fields filled with defaults, hooks optional. */
+export type ResolvedTxConfig = Required<
+  Omit<TxFeeConfig, "onTransactionSent" | "receiptTimeoutMs">
+> &
+  Pick<TxFeeConfig, "onTransactionSent" | "receiptTimeoutMs">;

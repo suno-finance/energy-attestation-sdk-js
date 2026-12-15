@@ -12,6 +12,7 @@ import type {
   SignerSDKConfig,
   SDKContext,
   TxFeeConfig,
+  ResolvedTxConfig,
   Network,
 } from "./types.js";
 import { ConfigurationError } from "./errors.js";
@@ -32,7 +33,7 @@ interface ResolvedAddresses {
   easAddress: string;
 }
 
-const DEFAULT_TX_POLICY: Required<TxFeeConfig> = {
+const DEFAULT_TX_POLICY: ResolvedTxConfig = {
   // Celo validators often reject low tips from generic wallet defaults.
   minPriorityFeeGwei: 25,
   maxFeeMultiplier: 2,
@@ -91,6 +92,18 @@ function buildContext(
   }
   if (txOverrides?.minPriorityFeeGwei !== undefined && txOverrides.minPriorityFeeGwei < 0) {
     throw new ConfigurationError("tx.minPriorityFeeGwei must be >= 0");
+  }
+  if (
+    txOverrides?.receiptTimeoutMs !== undefined &&
+    !(Number.isSafeInteger(txOverrides.receiptTimeoutMs) && txOverrides.receiptTimeoutMs > 0)
+  ) {
+    throw new ConfigurationError("tx.receiptTimeoutMs must be a positive integer (milliseconds)");
+  }
+  if (
+    txOverrides?.onTransactionSent !== undefined &&
+    typeof txOverrides.onTransactionSent !== "function"
+  ) {
+    throw new ConfigurationError("tx.onTransactionSent must be a function");
   }
 
   const registryInterface = new Interface(ENERGY_REGISTRY_ABI);
