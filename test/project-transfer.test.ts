@@ -7,7 +7,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { Interface, ZeroAddress, getAddress } from "ethers";
 import { ENERGY_REGISTRY_ABI } from "../src/abi/EnergyRegistry.js";
 import { decodeRegistryEvent } from "../src/registryEvents.js";
-import { ContractErrorCode, describeContractError } from "../src/errors.js";
+import { ContractErrorCode, ContractRevertError, describeContractError } from "../src/errors.js";
+import { ProjectModule } from "../src/modules/ProjectModule.js";
 import { ReadModule } from "../src/modules/ReadModule.js";
 import { EnergyQuery, isSubgraphMissingSuspensionFields } from "../src/EnergyQuery.js";
 import { SubgraphSuspensionFieldsMissingError } from "../src/errors.js";
@@ -27,7 +28,11 @@ describe("project transfer ABI surface", () => {
     expect(iface.getFunction("cancelProjectTransfer")?.format()).toBe(
       "cancelProjectTransfer(uint64)",
     );
-    expect(iface.getFunction("acceptProjectTransfer")).not.toBeNull();
+    // Core docs/ABI.md (registry-v2.0.0): acceptProjectTransfer(uint64,uint64) = 0xcbdbcbf5
+    expect(iface.getFunction("acceptProjectTransfer")?.format()).toBe(
+      "acceptProjectTransfer(uint64,uint64)",
+    );
+    expect(iface.getFunction("acceptProjectTransfer")?.selector).toBe("0xcbdbcbf5");
     expect(iface.getFunction("getPendingProjectTransfer")?.outputs.map((o) => o.name)).toEqual([
       "toWatcherId",
       "fromWatcherId",
@@ -37,10 +42,37 @@ describe("project transfer ABI surface", () => {
   });
 
   it("has the new errors with a ContractErrorCode constant each", () => {
-    for (const n of ["NoPendingProjectTransfer", "StaleProjectTransfer"]) {
+    for (const n of [
+      "NoPendingProjectTransfer",
+      "StaleProjectTransfer",
+      "ProposalTargetMismatch",
+    ]) {
       expect(iface.getError(n), n).not.toBeNull();
       expect(ContractErrorCode[n as keyof typeof ContractErrorCode]).toBe(n);
     }
+  });
+});
+
+describe("ProposalTargetMismatch", () => {
+  it("matches the core error (selector 0x430154f1) and decodes with its arguments", async () => {
+    expect(iface.getError("ProposalTargetMismatch")?.format()).toBe(
+      "ProposalTargetMismatch(uint64,uint64,uint64)",
+    );
+    expect(iface.getError("ProposalTargetMismatch")?.selector).toBe("0x430154f1");
+
+    const ctx = createMockContext();
+    getMock(ctx.registry, "acceptProjectTransfer").mockRejectedValue({
+      data: registryInterface.encodeErrorResult("ProposalTargetMismatch", [7, 3, 4]),
+    });
+    const err = await new ProjectModule(ctx).acceptProjectTransfer(7, 3).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ContractRevertError);
+    expect((err as ContractRevertError).errorName).toBe("ProposalTargetMismatch");
+    expect((err as ContractRevertError).errorArgs).toEqual({
+      projectId: "7",
+      expectedToWatcherId: "3",
+      pendingToWatcherId: "4",
+    });
+    expect((err as ContractRevertError).description).toContain("targets watcher 4, not 3");
   });
 });
 
@@ -78,7 +110,6 @@ describe("project transfer error descriptions", () => {
       "proposeProjectTransfer",
     );
     expect(describeContractError("StaleProjectTransfer", { projectId: "7" })).toContain("stale");
-    expect(describeContractError("ProposalTargetMismatch", {})).toContain("expectedToWatcherId");
   });
 });
 

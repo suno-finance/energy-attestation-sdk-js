@@ -97,9 +97,11 @@ export class ProjectModule {
    * mistake. Moves the project, its totals and its per-project attesters to the target watcher
    * and clears the proposal. Emits `ProjectTransferred(projectId, fromWatcherId, toWatcherId)`.
    *
-   * **After accepting, review the project's attesters** (`EnergyQuery.getProjectAttesters`, or
-   * `sdk.read.isProjectAttester` for a known address): the per-project attesters chosen by the previous owner
-   * come with the project and can keep attesting under your watcher until you remove them.
+   * **After accepting, review the project's attesters** (`EnergyQuery.getProjectAttesters`,
+   * `sdk.read.isProjectAttester`, or the `AttesterAdded` events): the proposal does not fix the
+   * attester list, so the source owner can still add per-project attesters between the proposal
+   * and your accept. They come with the project and can attest under your watcher until you
+   * remove them.
    *
    * Safe / multisig owner: encode the call and send it to the registry proxy from the Safe:
    * `new Interface(ENERGY_REGISTRY_ABI).encodeFunctionData("acceptProjectTransfer", [projectId, expectedToWatcherId])`.
@@ -111,8 +113,7 @@ export class ProjectModule {
    *   `ProposalTargetMismatch` (the pending target is not `expectedToWatcherId`),
    *   `UnauthorizedWatcherOwner` (caller is not the target watcher owner), `StaleProjectTransfer`
    *   (the project left the proposal's source watcher, or that watcher's owner is no longer the
-   *   proposer), `WatcherIsSuspended` (source, then target). The exact check order is the core
-   *   repository's README, "Project transfer".
+   *   proposer), `WatcherIsSuspended` (source, then target), in that order.
    */
   async acceptProjectTransfer(
     projectId: number | bigint,

@@ -293,6 +293,27 @@ export const ENERGY_REGISTRY_ABI = [
       },
       {
         internalType: "uint64",
+        name: "expectedToWatcherId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
+        name: "pendingToWatcherId",
+        type: "uint64",
+      },
+    ],
+    name: "ProposalTargetMismatch",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
         name: "expectedFrom",
         type: "uint64",
       },
@@ -1114,6 +1135,11 @@ export const ENERGY_REGISTRY_ABI = [
       {
         internalType: "uint64",
         name: "projectId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
+        name: "expectedToWatcherId",
         type: "uint64",
       },
     ],

@@ -104,8 +104,8 @@ const CONTRACT_ERROR_DESCRIPTIONS: Record<string, (a: ErrorArgs) => string> = {
     `Attestation UID ${a.uid} already has a registry record (UID reuse by a non-standard resolver).`,
   NoPendingProjectTransfer: (a) =>
     `Project ${a.projectId} has no pending transfer (or is unknown): the source watcher owner must call proposeProjectTransfer first.`,
-  ProposalTargetMismatch: () =>
-    "The pending project transfer targets another watcher than expectedToWatcherId: read sdk.read.getPendingProjectTransfer and accept only the proposal you intend to.",
+  ProposalTargetMismatch: (a) =>
+    `The pending transfer of project ${a.projectId} now targets watcher ${a.pendingToWatcherId}, not ${a.expectedToWatcherId}: the source owner proposed again. Review the new proposal (sdk.read.getPendingProjectTransfer) before accepting.`,
   StaleProjectTransfer: (a) =>
     `The pending transfer of project ${a.projectId} is stale: the project is no longer under the proposal's source watcher, or that watcher's owner is no longer the proposer. The current source owner must cancel it or propose again.`,
   ReplacementUidEqualsOld: (a) =>
