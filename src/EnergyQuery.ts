@@ -693,7 +693,8 @@ export class EnergyQuery {
    * or `null` if the project is not indexed. `pendingTransferTo` / `pendingTransferProposer`
    * are `null` when no proposal is pending. `stale` is `true` when a proposal is pending but its
    * proposer is no longer the owner of the project's current watcher (the chain then rejects the
-   * accept with `StaleProjectTransfer`). For the live on-chain state use
+   * accept with `StaleProjectTransfer`). `stale` ignores registration: on a deregistered project
+   * the accept reverts with `ProjectNotRegistered` even when `stale` is `false`. For the live on-chain state use
    * `sdk.read.getPendingProjectTransfer`.
    *
    * Requires a subgraph deployment built for the two-step project transfer; older deployments

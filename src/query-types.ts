@@ -144,7 +144,9 @@ export interface SubgraphProjectPendingTransfer {
   pendingTransferProposer: string | null;
   /**
    * `true` when a proposal is pending and its proposer is not the current watcher owner: the
-   * chain rejects the accept with `StaleProjectTransfer`.
+   * chain rejects the accept with `StaleProjectTransfer`. It does not look at registration: a
+   * pending proposal on a deregistered project is not `stale`, yet its accept reverts with
+   * `ProjectNotRegistered` (check `getProject(id)` → `registered`).
    */
   stale: boolean;
 }
