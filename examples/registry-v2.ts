@@ -17,6 +17,7 @@ import {
   EnergySDK,
   Network,
   decodeRegistryEvent,
+  getNetworkConfig,
   isMissingFunctionRevert,
 } from "../src/index.js";
 
@@ -62,7 +63,10 @@ async function main(): Promise<void> {
 
   // Event decoding: fetch the receipt yourself (provider.getTransactionReceipt) and decode its logs.
   const receipt = await newOwner.provider.getTransactionReceipt(accepted.txHash);
+  const registryAddress = getNetworkConfig(newOwner.network).registry;
   for (const log of receipt?.logs ?? []) {
+    // decodeRegistryEvent does not check the emitter: keep only logs of the registry proxy.
+    if (log.address.toLowerCase() !== registryAddress?.toLowerCase()) continue;
     const event = decodeRegistryEvent(log);
     if (event) console.log(event.name, event.args);
   }
