@@ -82,7 +82,8 @@ export async function waitForReceipt<R>(tx: SentTx<R>, ctx: SDKContext): Promise
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new ReceiptTimeoutError(hash, timeoutMs)), timeoutMs);
     });
-    // Called inside a promise chain so a synchronous throw from `wait` still ends in `finally`.
+    // Inside the `try`, so a synchronous throw from `wait` still reaches `finally` (timer cleared);
+    // the promise chain turns it into a rejection of `wait` rather than of the race setup.
     // Passing the timeout to ethers as well lets it stop polling for the receipt.
     const wait = Promise.resolve()
       .then(() => tx.wait(undefined, timeoutMs))

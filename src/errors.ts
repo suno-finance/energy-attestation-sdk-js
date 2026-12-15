@@ -215,8 +215,9 @@ export class TransactionError extends EnergySDKError {
 
 /**
  * Thrown by a write when `tx.receiptTimeoutMs` elapsed before the receipt arrived. It is a
- * `TransactionError` whose `txHash` is the hash of the transaction that was being waited for:
- * the transaction was broadcast and **may still be mined**. Look it up
+ * `TransactionError` whose `txHash` is the hash of the transaction that was being waited for (or,
+ * if that attempt returned no hash, the last hash the SDK received for the call): the transaction
+ * was broadcast and **may still be mined**. Look it up
  * (`provider.getTransactionReceipt(txHash)`) before sending the call again.
  */
 export class ReceiptTimeoutError extends TransactionError {
