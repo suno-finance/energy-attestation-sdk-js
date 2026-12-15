@@ -129,6 +129,26 @@ export interface SubgraphProject {
   energyType: { id: string; name: string } | null;
 }
 
+/**
+ * Pending two-step project transfer of a project, as indexed by a subgraph with registry v2
+ * support (see `EnergyQuery.getPendingProjectTransfer`).
+ */
+export interface SubgraphProjectPendingTransfer {
+  /** projectId as string */
+  id: string;
+  /** The project's current (source) watcher and its owner. */
+  watcher: { id: string; name: string; owner: string };
+  /** Target watcher of the pending `proposeProjectTransfer`; `null` when none is pending. */
+  pendingTransferTo: { id: string; name: string } | null;
+  /** Address that proposed it; `null` when none is pending. */
+  pendingTransferProposer: string | null;
+  /**
+   * `true` when a proposal is pending and its proposer is not the current watcher owner: the
+   * chain rejects the accept with `StaleProjectTransfer`.
+   */
+  stale: boolean;
+}
+
 export interface SubgraphEnergyAttestation {
   /** EAS attestation UID (bytes32 hex) */
   id: string;

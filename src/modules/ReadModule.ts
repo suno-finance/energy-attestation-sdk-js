@@ -7,6 +7,7 @@ import type {
   AttestationData,
   AttestationRecord,
   ProjectContext,
+  PendingProjectTransfer,
 } from "../types.js";
 import { decodeAttestationData } from "../encoding.js";
 
@@ -207,7 +208,7 @@ export class ReadModule {
    * Returns `true` when the registry owner has suspended the watcher (registry v2+).
    *
    * While suspended, the watcher cannot record new attestations, register projects or
-   * transfer projects from/to it; replacements stay allowed; history and totals are untouched.
+   * propose/accept project transfers from or to it; replacements stay allowed; history and totals are untouched.
    * Against a v1 registry this call reverts (the function does not exist): see the
    * compatibility matrix in the README.
    *
@@ -233,6 +234,22 @@ export class ReadModule {
    */
   async getPendingEnergyTypeAdmin(): Promise<string> {
     return (await this.ctx.registry.getPendingEnergyTypeAdmin()) as string;
+  }
+
+  /**
+   * Returns the pending project transfer of a project (registry v2): the proposed target
+   * watcher, the source watcher the proposal was made from and the proposing address, or
+   * `{ toWatcherId: 0n, fromWatcherId: 0n, proposer: ZeroAddress }` when there is none.
+   * A pending entry can be stale (the project left `fromWatcherId`, or that watcher's owner is no
+   * longer `proposer`): `acceptProjectTransfer` then reverts with `StaleProjectTransfer`.
+   */
+  async getPendingProjectTransfer(projectId: number | bigint): Promise<PendingProjectTransfer> {
+    const result = await this.ctx.registry.getPendingProjectTransfer(projectId);
+    return {
+      toWatcherId: toBigInt(result.toWatcherId as bigint | number | string),
+      fromWatcherId: toBigInt(result.fromWatcherId as bigint | number | string),
+      proposer: result.proposer as string,
+    };
   }
 
   /**

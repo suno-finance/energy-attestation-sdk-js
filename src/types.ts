@@ -161,6 +161,19 @@ export interface ProjectContext {
   energyType: number;
 }
 
+/**
+ * Registry v2 pending project transfer, see `sdk.read.getPendingProjectTransfer`.
+ * All zero (`0n`, `0n`, zero address) when no proposal is pending.
+ */
+export interface PendingProjectTransfer {
+  /** Target watcher proposed by `proposeProjectTransfer`. */
+  toWatcherId: bigint;
+  /** Source watcher the proposal was made from. */
+  fromWatcherId: bigint;
+  /** Address that proposed (the source watcher's owner at the time). */
+  proposer: string;
+}
+
 export interface ProjectStats {
   project: Project;
   totalGenerated: bigint;

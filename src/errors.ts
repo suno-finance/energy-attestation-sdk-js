@@ -27,6 +27,7 @@ export const ContractErrorCode = {
   EnergyValueTooLarge: "EnergyValueTooLarge",
   InvalidEnergyType: "InvalidEnergyType",
   InvalidPeriod: "InvalidPeriod",
+  NoPendingProjectTransfer: "NoPendingProjectTransfer",
   NonSequentialAttestation: "NonSequentialAttestation",
   // UUPS proxy errors (registry)
   InvalidInitialization: "InvalidInitialization",
@@ -38,8 +39,10 @@ export const ContractErrorCode = {
   PeriodAlreadyAttested: "PeriodAlreadyAttested",
   PeriodStartAlreadyAttested: "PeriodStartAlreadyAttested",
   ProjectNotRegistered: "ProjectNotRegistered",
+  ProposalTargetMismatch: "ProposalTargetMismatch",
   ReplacementPeriodMismatch: "ReplacementPeriodMismatch",
   ReplacementUidEqualsOld: "ReplacementUidEqualsOld",
+  StaleProjectTransfer: "StaleProjectTransfer",
   UnauthorizedEnergyTypeAdmin: "UnauthorizedEnergyTypeAdmin",
   UnauthorizedPendingEnergyTypeAdmin: "UnauthorizedPendingEnergyTypeAdmin",
   UnauthorizedPendingWatcherOwner: "UnauthorizedPendingWatcherOwner",
@@ -82,7 +85,7 @@ type ErrorArgs = Record<string, unknown>;
  */
 const CONTRACT_ERROR_DESCRIPTIONS: Record<string, (a: ErrorArgs) => string> = {
   WatcherIsSuspended: (a) =>
-    `Watcher ${a.watcherId} is suspended: new attestations, registerProject and transferProject involving it are blocked (replacements are still allowed). Ask the registry owner to unsuspend it. If you are the registry owner trying to suspend it, it already is.`,
+    `Watcher ${a.watcherId} is suspended: new attestations, registerProject, proposeProjectTransfer and acceptProjectTransfer involving it are blocked (replacements and cancelProjectTransfer are still allowed). Ask the registry owner to unsuspend it. If you are the registry owner trying to suspend it, it already is.`,
   WatcherNotSuspended: (a) =>
     `Watcher ${a.watcherId} is not suspended, so it cannot be unsuspended.`,
   UnauthorizedPendingWatcherOwner: (a) =>
@@ -99,6 +102,12 @@ const CONTRACT_ERROR_DESCRIPTIONS: Record<string, (a: ErrorArgs) => string> = {
   ZeroAttestationUid: () => "The registry received a zero attestation UID (resolver bug).",
   AttestationRecordExists: (a) =>
     `Attestation UID ${a.uid} already has a registry record (UID reuse by a non-standard resolver).`,
+  NoPendingProjectTransfer: (a) =>
+    `Project ${a.projectId} has no pending transfer (or is unknown): the source watcher owner must call proposeProjectTransfer first.`,
+  ProposalTargetMismatch: () =>
+    "The pending project transfer targets another watcher than expectedToWatcherId: read sdk.read.getPendingProjectTransfer and accept only the proposal you intend to.",
+  StaleProjectTransfer: (a) =>
+    `The pending transfer of project ${a.projectId} is stale: the project is no longer under the proposal's source watcher, or that watcher's owner is no longer the proposer. The current source owner must cancel it or propose again.`,
   ReplacementUidEqualsOld: (a) =>
     `A replacement cannot reuse the UID it replaces (${a.uid}); a resolver bug or non-standard resolver.`,
 };

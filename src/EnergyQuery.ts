@@ -19,6 +19,7 @@ import type {
   SubgraphWatcher,
   SubgraphWatcherDetail,
   SubgraphProject,
+  SubgraphProjectPendingTransfer,
   SubgraphEnergyAttestation,
   SubgraphDailySnapshot,
   SubgraphProjectAttester,
@@ -105,7 +106,8 @@ type IntegritySnapshot =
 
 const DAY_MARGIN_SECONDS = 86_400n;
 
-const SUSPENSION_FIELDS = "(?:suspended|suspendedReason|suspendedAt|pendingOwner|suspensions)";
+const SUSPENSION_FIELDS =
+  "(?:suspended|suspendedReason|suspendedAt|pendingOwner|suspensions|pendingTransferTo|pendingTransferProposer)";
 /**
  * The exact GraphQL error texts recognised as "this subgraph has no registry v2 suspension field".
  * Each pattern is anchored to the phrase and to the quoted field name, with no free gap, so
@@ -128,8 +130,9 @@ const MISSING_SUSPENSION_FIELD: RegExp[] = [
 /**
  * `true` when `err` is the GraphQL error a subgraph deployment WITHOUT registry v2 support
  * returns for the suspension fields (`Type \`Watcher\` has no field \`suspended\``, also for
- * `suspendedReason`, `suspendedAt`, `pendingOwner`, `suspensions`, and `Project`-side watcher
- * selections). Lets callers tell "old subgraph" from a transient error.
+ * `suspendedReason`, `suspendedAt`, `pendingOwner`, `suspensions`, `Project`-side watcher
+ * selections, and the project-transfer fields `Project.pendingTransferTo` /
+ * `pendingTransferProposer`). Lets callers tell "old subgraph" from a transient error.
  */
 export function isSubgraphMissingSuspensionFields(err: unknown): boolean {
   if (
@@ -146,13 +149,19 @@ export function isSubgraphMissingSuspensionFields(err: unknown): boolean {
 const OLD_SUBGRAPH_MESSAGE =
   "this subgraph deployment predates registry v2 suspension fields (Watcher.suspended); use a deployment with registry v2 support";
 
+const OLD_SUBGRAPH_TRANSFER_MESSAGE =
+  "this subgraph deployment predates the registry v2 project-transfer fields (Project.pendingTransferTo); use a deployment built for the two-step project transfer";
+
 /** Runs `fn`, mapping the old-subgraph GraphQL error to one clear message (same rule everywhere). */
-async function withSuspensionFieldMapping<T>(fn: () => Promise<T>): Promise<T> {
+async function withSuspensionFieldMapping<T>(
+  fn: () => Promise<T>,
+  message = OLD_SUBGRAPH_MESSAGE,
+): Promise<T> {
   try {
     return await fn();
   } catch (err) {
     if (isSubgraphMissingSuspensionFields(err)) {
-      throw new SubgraphSuspensionFieldsMissingError(OLD_SUBGRAPH_MESSAGE, { cause: err });
+      throw new SubgraphSuspensionFieldsMissingError(message, { cause: err });
     }
     throw err;
   }
@@ -677,6 +686,46 @@ export class EnergyQuery {
       );
     const data = withSuspension ? await withSuspensionFieldMapping(run) : await run();
     return data.project;
+  }
+
+  /**
+   * Returns the pending project transfer of a project as indexed by the subgraph (registry v2),
+   * or `null` if the project is not indexed. `pendingTransferTo` / `pendingTransferProposer`
+   * are `null` when no proposal is pending. `stale` is `true` when a proposal is pending but its
+   * proposer is no longer the owner of the project's current watcher (the chain then rejects the
+   * accept with `StaleProjectTransfer`). For the live on-chain state use
+   * `sdk.read.getPendingProjectTransfer`.
+   *
+   * Requires a subgraph deployment built for the two-step project transfer; older deployments
+   * fail with `SubgraphSuspensionFieldsMissingError` ("predates the registry v2 project-transfer
+   * fields"; `isSubgraphMissingSuspensionFields` recognises it).
+   */
+  async getPendingProjectTransfer(
+    projectId: string,
+  ): Promise<SubgraphProjectPendingTransfer | null> {
+    const data = await withSuspensionFieldMapping(
+      () =>
+        this.query<{
+          project: Omit<SubgraphProjectPendingTransfer, "stale"> | null;
+        }>(
+          `query GetPendingProjectTransfer($id: ID!) {
+        project(id: $id) {
+          id
+          watcher { id name owner }
+          pendingTransferTo { id name }
+          pendingTransferProposer
+        }
+      }`,
+          { id: projectId },
+        ),
+      OLD_SUBGRAPH_TRANSFER_MESSAGE,
+    );
+    const p = data.project;
+    if (!p) return null;
+    const stale =
+      p.pendingTransferTo !== null &&
+      (p.pendingTransferProposer ?? "").toLowerCase() !== p.watcher.owner.toLowerCase();
+    return { ...p, stale };
   }
 
   /** Returns a list of projects with optional filtering and pagination. */

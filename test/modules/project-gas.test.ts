@@ -73,34 +73,39 @@ describe("ProjectModule — gas estimation", () => {
     });
   });
 
-  describe("estimateTransferProjectGas", () => {
+  describe("estimateProposeProjectTransferGas", () => {
     it("returns estimated gas as bigint", async () => {
       const ctx = createMockContext();
-      getMock(ctx.registry, "transferProject").estimateGas.mockResolvedValue(50000n);
+      getMock(ctx.registry, "proposeProjectTransfer").estimateGas.mockResolvedValue(50000n);
 
       const mod = new ProjectModule(ctx);
-      const gas = await mod.estimateTransferProjectGas(1, 2);
+      const gas = await mod.estimateProposeProjectTransferGas(1, 2);
 
       expect(gas).toBe(50000n);
     });
 
     it("passes correct args to estimateGas", async () => {
       const ctx = createMockContext();
-      getMock(ctx.registry, "transferProject").estimateGas.mockResolvedValue(50000n);
+      getMock(ctx.registry, "proposeProjectTransfer").estimateGas.mockResolvedValue(50000n);
 
       const mod = new ProjectModule(ctx);
-      await mod.estimateTransferProjectGas(5n, 10n);
+      await mod.estimateProposeProjectTransferGas(5n, 10n);
 
-      expect(getMock(ctx.registry, "transferProject").estimateGas).toHaveBeenCalledWith(5n, 10n);
+      expect(getMock(ctx.registry, "proposeProjectTransfer").estimateGas).toHaveBeenCalledWith(
+        5n,
+        10n,
+      );
     });
 
     it("decodes contract revert into ContractRevertError", async () => {
       const ctx = createMockContext();
       const data = encodeRegistryError("ProjectNotRegistered", [1]);
-      getMock(ctx.registry, "transferProject").estimateGas.mockRejectedValue({ data });
+      getMock(ctx.registry, "proposeProjectTransfer").estimateGas.mockRejectedValue({ data });
 
       const mod = new ProjectModule(ctx);
-      await expect(mod.estimateTransferProjectGas(1, 2)).rejects.toThrow(ContractRevertError);
+      await expect(mod.estimateProposeProjectTransferGas(1, 2)).rejects.toThrow(
+        ContractRevertError,
+      );
     });
   });
 

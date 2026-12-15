@@ -83,8 +83,9 @@ export class WatcherModule {
    * send it to the registry proxy from the Safe (Transaction Builder, `value` 0):
    * `new Interface(ENERGY_REGISTRY_ABI).encodeFunctionData("suspendWatcher", [watcherId, reason])`.
    *
-   * While suspended the watcher cannot record new attestations, register projects, or have
-   * projects transferred from/to it; replacements, attester management and metadata stay
+   * While suspended the watcher cannot record new attestations, register projects, or be the
+   * source or target of a project transfer proposal or accept (`cancelProjectTransfer` stays
+   * allowed); replacements, attester management and metadata stay
    * allowed. History is never deleted or altered and suspension itself does not touch
    * any total, but replacements stay allowed, so per-project/per-watcher totals can still change
    * while suspended. There is no

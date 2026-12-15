@@ -17,7 +17,7 @@ export interface DecodedRegistryEvent {
   args: Record<string, unknown>;
 }
 
-/** Registry v2 events (the four added by the upgrade), with their decoded argument types. */
+/** Registry v2 events (the six added by the upgrade), with their decoded argument types. */
 export interface RegistryV2Events {
   WatcherSuspended: { watcherId: bigint; reason: string };
   WatcherUnsuspended: { watcherId: bigint };
@@ -29,6 +29,15 @@ export interface RegistryV2Events {
   };
   /** Step 1 of an energy type admin transfer. `EnergyTypeAdminTransferred` fires on accept. */
   EnergyTypeAdminTransferStarted: { currentAdmin: string; pendingAdmin: string };
+  /** Step 1 of a project transfer. `ProjectTransferred` fires on accept; nothing moves yet. */
+  ProjectTransferProposed: {
+    projectId: bigint;
+    fromWatcherId: bigint;
+    toWatcherId: bigint;
+    proposer: string;
+  };
+  /** A pending project transfer was withdrawn by the source watcher owner. */
+  ProjectTransferCancelled: { projectId: bigint; fromWatcherId: bigint; toWatcherId: bigint };
 }
 
 /**
