@@ -50,28 +50,31 @@ export async function getTxOverrides(ctx: SDKContext): Promise<TxOverrides> {
  * Does not retry when the error has a `.data` field (deterministic contract revert).
  */
 export async function sendTx(
-  call: (overrides?: TxOverrides) => Promise<{ wait(): Promise<TxReceipt> }>,
+  call: (overrides?: TxOverrides) => Promise<{ wait(): Promise<TxReceipt>; hash?: string }>,
   ctx: SDKContext,
 ): Promise<TxReceipt> {
   const maxAttempts = 1 + (ctx.tx.retryCount ?? 0);
   const baseDelayMs = ctx.tx.retryDelayMs ?? 1000;
 
   let lastError: unknown;
+  let sentHash: string | undefined;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) {
       await new Promise((resolve) => setTimeout(resolve, baseDelayMs * 2 ** (attempt - 1)));
     }
+    sentHash = undefined;
     try {
       const overrides = await getTxOverrides(ctx);
       const tx = await call(overrides);
+      sentHash = typeof tx.hash === "string" ? tx.hash : undefined;
       return (await tx.wait()) as TxReceipt;
     } catch (error) {
       // Don't retry deterministic contract reverts (they have encoded error data).
       if (error != null && typeof error === "object" && "data" in error) {
-        throw decodeContractError(error, ctx.registryInterface, ctx.resolverInterface);
+        throw decodeContractError(error, ctx.registryInterface, ctx.resolverInterface, sentHash);
       }
       lastError = error;
     }
   }
-  throw decodeContractError(lastError, ctx.registryInterface, ctx.resolverInterface);
+  throw decodeContractError(lastError, ctx.registryInterface, ctx.resolverInterface, sentHash);
 }

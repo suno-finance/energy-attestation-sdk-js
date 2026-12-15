@@ -57,6 +57,7 @@ async function submitAttestation(
 
   const data = encodeAttestationData(params);
 
+  let sentHash: string | undefined;
   try {
     const overrides = await getTxOverrides(ctx);
     const tx = await ctx.eas.attest(
@@ -73,6 +74,7 @@ async function submitAttestation(
       },
       overrides,
     );
+    sentHash = tx.hash as string | undefined;
 
     const receipt = await tx.wait();
 
@@ -81,7 +83,7 @@ async function submitAttestation(
 
     return { uid, txHash: receipt.hash as string };
   } catch (error) {
-    throw decodeContractError(error, ctx.registryInterface, ctx.resolverInterface);
+    throw decodeContractError(error, ctx.registryInterface, ctx.resolverInterface, sentHash);
   }
 }
 
@@ -202,6 +204,7 @@ export class AttestationModule {
     const result = await submitAttestation(this.ctx, params, params.refUID);
     // Step 2: revoke the old attestation on EAS so it shows as revoked on EAS explorer.
     // The resolver's onRevoke now allows revocation of already-replaced attestations.
+    let sentHash: string | undefined;
     try {
       const overrides = await getTxOverrides(this.ctx);
       const revokeTx = await this.ctx.eas.revoke(
@@ -211,9 +214,15 @@ export class AttestationModule {
         },
         overrides,
       );
+      sentHash = revokeTx.hash as string | undefined;
       await revokeTx.wait();
     } catch (error) {
-      throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
+      throw decodeContractError(
+        error,
+        this.ctx.registryInterface,
+        this.ctx.resolverInterface,
+        sentHash,
+      );
     }
     return result;
   }
@@ -264,12 +273,14 @@ export class AttestationModule {
       value: 0n,
     }));
 
+    let sentHash: string | undefined;
     try {
       const overrides = await getTxOverrides(this.ctx);
       const tx = await this.ctx.eas.multiAttest(
         [{ schema: this.ctx.schemaUID, data: attestationData }],
         overrides,
       );
+      sentHash = tx.hash as string | undefined;
       const receipt = await tx.wait();
 
       const uids = findAllEventLogs(receipt, this.ctx.eas.interface, TOPIC0_ATTESTED).map(
@@ -278,7 +289,12 @@ export class AttestationModule {
 
       return { uids, txHash: receipt.hash as string };
     } catch (error) {
-      throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
+      throw decodeContractError(
+        error,
+        this.ctx.registryInterface,
+        this.ctx.resolverInterface,
+        sentHash,
+      );
     }
   }
 
@@ -386,6 +402,7 @@ export class AttestationModule {
       throw new ConfigurationError("uid must be a non-zero bytes32 attestation UID");
     }
 
+    let sentHash: string | undefined;
     try {
       const overrides = await getTxOverrides(this.ctx);
       const tx = await this.ctx.eas.revoke(
@@ -395,10 +412,16 @@ export class AttestationModule {
         },
         overrides,
       );
+      sentHash = tx.hash as string | undefined;
       const receipt = await tx.wait();
       return { txHash: receipt.hash as string };
     } catch (error) {
-      throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
+      throw decodeContractError(
+        error,
+        this.ctx.registryInterface,
+        this.ctx.resolverInterface,
+        sentHash,
+      );
     }
   }
 

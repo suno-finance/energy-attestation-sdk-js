@@ -173,12 +173,22 @@ export class ContractRevertError extends EnergySDKError {
 }
 
 export class TransactionError extends EnergySDKError {
+  /**
+   * Hash of the transaction, set only when a transaction was actually broadcast before the failure
+   * (for example a timeout or dropped connection while waiting for the receipt). Look it up on a
+   * block explorer or with `provider.getTransactionReceipt(txHash)` to learn whether it was mined.
+   * `undefined` when the failure happened before sending (nothing was broadcast).
+   */
+  public readonly txHash?: string;
+
   constructor(
     message: string,
     public readonly originalError: unknown,
+    txHash?: string,
   ) {
     super(message);
     this.name = "TransactionError";
+    if (txHash !== undefined) this.txHash = txHash;
   }
 }
 
@@ -186,6 +196,7 @@ export function decodeContractError(
   error: unknown,
   registryInterface: Interface,
   resolverInterface: Interface,
+  txHash?: string,
 ): ContractRevertError | TransactionError {
   const err = error as { data?: string; message?: string };
   const data = err.data;
@@ -220,5 +231,5 @@ export function decodeContractError(
     return new ContractRevertError("UnknownError", {}, data, "unknown");
   }
 
-  return new TransactionError(err.message ?? "Transaction failed", error);
+  return new TransactionError(err.message ?? "Transaction failed", error, txHash);
 }

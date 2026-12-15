@@ -158,6 +158,23 @@ async function withSuspensionFieldMapping<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The Graph rejects a request for more than this many rows. */
+const MAX_ROWS_PER_REQUEST = 1000;
+
+/**
+ * Paged methods ask the subgraph for `first + 1` rows (to compute `hasMore`), so the largest
+ * `first` they accept is 999; methods that ask for exactly `first` accept up to 1000.
+ * @throws {ConfigurationError} If `first` is not an integer in 0..max.
+ */
+function assertPageSize(first: number, method: string, extraRow = true): void {
+  const max = extraRow ? MAX_ROWS_PER_REQUEST - 1 : MAX_ROWS_PER_REQUEST;
+  if (!Number.isInteger(first) || first < 0 || first > max) {
+    throw new ConfigurationError(
+      `${method}: first must be an integer between 0 and ${max} (The Graph serves at most ${MAX_ROWS_PER_REQUEST} rows per request${extraRow ? ", and the SDK asks for one extra row to compute hasMore" : ""}), got ${String(first)}`,
+    );
+  }
+}
+
 /**
  * `true` only when `err` is a genuine EVM revert with no revert data: what a v1 registry proxy
  * returns for a function it does not have (`isWatcherSuspended`).
@@ -406,11 +423,11 @@ export class EnergyQuery {
   // Energy types
   // ---------------------------------------------------------------------------
 
-  /** Returns all registered energy types. */
+  /** Returns all registered energy types (ids 1-255, so `first: 255` can never truncate). */
   async getEnergyTypes(): Promise<SubgraphEnergyType[]> {
     const data = await this.query<{ energyTypes: SubgraphEnergyType[] }>(`
       {
-        energyTypes(first: 50, orderBy: id, orderDirection: asc) {
+        energyTypes(first: 255, orderBy: id, orderDirection: asc) {
           id
           name
           registered
@@ -494,6 +511,7 @@ export class EnergyQuery {
       owner,
       suspended,
     } = filters;
+    assertPageSize(first, "getWatchers");
     const includeSuspension = filters.includeSuspension === true || suspended !== undefined;
 
     const where: Record<string, unknown> = {};
@@ -665,6 +683,7 @@ export class EnergyQuery {
       registered,
       includeWatcherSuspension,
     } = filters;
+    assertPageSize(first, "getProjects");
 
     const where: Record<string, unknown> = {};
     if (watcherId !== undefined) where["watcher"] = watcherId;
@@ -789,6 +808,7 @@ export class EnergyQuery {
     block?: number,
   ): Promise<PageResult<SubgraphEnergyAttestation>> {
     const { first = 100, skip = 0, orderBy = "fromTimestamp", orderDirection = "asc" } = paging;
+    assertPageSize(first, "getAttestations");
 
     const data = await this.query<{
       energyAttestations: SubgraphEnergyAttestation[];
@@ -951,6 +971,7 @@ export class EnergyQuery {
 
   /** Every project id, `id_gt` keyset (ids never change, so appends cannot shift the scan). */
   private async *iterateProjectIds(first: number, block?: number): AsyncGenerator<string> {
+    assertPageSize(first, "iterateActiveAttestations");
     let cursor: string | undefined;
     while (true) {
       const data = await this.query<{ projects: { id: string }[] }>(
@@ -1215,6 +1236,7 @@ export class EnergyQuery {
    */
   async getDailySnapshots(filters: DailySnapshotFilters): Promise<SubgraphDailySnapshot[]> {
     const { projectId, dateFrom, dateTo, first = 365, skip = 0, orderDirection = "asc" } = filters;
+    assertPageSize(first, "getDailySnapshots", false);
 
     const where: Record<string, unknown> = {};
     if (projectId !== undefined) where["project"] = projectId;
@@ -1245,6 +1267,7 @@ export class EnergyQuery {
     filters: Omit<DailySnapshotFilters, "skip">,
   ): AsyncGenerator<SubgraphDailySnapshot> {
     const first = filters.first ?? 365;
+    assertPageSize(first, "iterateDailySnapshots");
     let skip = 0;
     while (true) {
       const items = await this.getDailySnapshots({ ...filters, first: first + 1, skip });
@@ -1265,6 +1288,7 @@ export class EnergyQuery {
     filters: AttesterFilters = {},
   ): Promise<SubgraphProjectAttester[]> {
     const { first = 100, skip = 0, active } = filters;
+    assertPageSize(first, "getProjectAttesters", false);
 
     // An array queries several projects in one request (project_in).
     const where: Record<string, unknown> = Array.isArray(projectId)
@@ -1296,6 +1320,7 @@ export class EnergyQuery {
     filters: AttesterFilters = {},
   ): Promise<SubgraphWatcherAttester[]> {
     const { first = 100, skip = 0, active } = filters;
+    assertPageSize(first, "getWatcherAttesters", false);
 
     const where: Record<string, unknown> = { watcher: watcherId };
     if (active !== undefined) where["active"] = active;
