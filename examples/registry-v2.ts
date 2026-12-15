@@ -1,11 +1,13 @@
 /**
- * Registry v2 walkthrough: two-step watcher ownership, suspension, attestation records and event
- * decoding. It sends real transactions, so point it at a TESTNET (Polygon Amoy) with throwaway keys.
+ * Registry v2 walkthrough: two-step watcher ownership, two-step project transfer, suspension and
+ * event decoding. It sends real transactions, so point it at a TESTNET (Polygon Amoy) with throwaway keys.
  *
  *   OLD_OWNER_KEY   private key of the current watcher owner
  *   NEW_OWNER_KEY   private key of the address that will receive the watcher
  *   REGISTRY_OWNER_KEY  (optional) private key of the registry owner, to try suspension
  *   WATCHER_ID      watcher to hand over
+ *   PROJECT_ID, TARGET_WATCHER_ID, TARGET_OWNER_KEY  (optional) a project of WATCHER_ID to move to
+ *                   TARGET_WATCHER_ID, and the private key of that target watcher's owner
  *   RPC_URL         (optional) JSON-RPC endpoint of the network
  *
  * Imports "../src/index.js" so it type-checks inside this repository; in your own project import
@@ -32,6 +34,8 @@ async function sdkFor(privateKey: string): Promise<EnergySDK> {
     privateKey,
     network: Network.AMOY,
     rpcUrl: process.env["RPC_URL"],
+    // Every transaction hash is reported before the receipt wait, so a failure can be looked up.
+    tx: { onTransactionSent: (txHash) => console.log("sent", txHash) },
   });
 }
 
@@ -71,6 +75,27 @@ async function main(): Promise<void> {
     if (log.address.toLowerCase() !== registryAddress?.toLowerCase()) continue;
     const event = decodeRegistryEvent(log);
     if (event) console.log(event.name, event.args);
+  }
+
+  // Two-step project transfer: the source watcher owner (now newOwner) proposes, the target
+  // watcher owner accepts naming the target it reviewed. Nothing moves before the accept.
+  const projectIdEnv = process.env["PROJECT_ID"];
+  const targetWatcherEnv = process.env["TARGET_WATCHER_ID"];
+  const targetOwnerKey = process.env["TARGET_OWNER_KEY"];
+  if (projectIdEnv && targetWatcherEnv && targetOwnerKey) {
+    const projectId = BigInt(projectIdEnv);
+    const targetOwner = await sdkFor(targetOwnerKey);
+    await newOwner.projects.proposeProjectTransfer(projectId, BigInt(targetWatcherEnv));
+    const pending = await targetOwner.read.getPendingProjectTransfer(projectId);
+    console.log("pending transfer:", pending);
+    await targetOwner.projects.acceptProjectTransfer(projectId, pending.toWatcherId);
+    console.log(
+      "project watcher is now:",
+      (await targetOwner.read.getProject(projectId)).watcherId,
+    );
+    // The project's per-project attesters came with it, including any the previous owner added
+    // after proposing: review them now and remove the ones you do not trust
+    // (EnergyQuery.getProjectAttesters, sdk.read.isProjectAttester, sdk.attesters.removeAttester).
   }
 
   // Suspension needs the REGISTRY owner (sdk.read.getOwner()).

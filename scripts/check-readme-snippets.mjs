@@ -138,9 +138,13 @@ declare global {
   const ownerSdk: EnergySDK;
   const currentOwnerSdk: EnergySDK;
   const newOwnerSdk: EnergySDK;
+  const sourceOwnerSdk: EnergySDK;
+  const targetOwnerSdk: EnergySDK;
   const query: EnergyQuery;
   const watcherId: bigint;
   const projectId: bigint;
+  const targetWatcherId: bigint;
+  const expectedToWatcherId: bigint;
   const uid: string;
   const params: AttestParams;
   const receipt: TransactionReceipt;
