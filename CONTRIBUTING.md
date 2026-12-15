@@ -190,4 +190,4 @@ Open a [GitHub issue](https://github.com/suno-finance/energy-attestation-sdk-js/
 
 **Do not open a public issue for security vulnerabilities.**
 
-Report it privately through GitHub (repository **Security** tab, "Report a vulnerability") instead. The repository does not ship a `SECURITY.md` yet.
+Report it privately through GitHub (repository **Security** tab, "Report a vulnerability") instead. See [SECURITY.md](SECURITY.md) for what to include and what is in scope.
