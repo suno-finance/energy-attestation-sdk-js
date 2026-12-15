@@ -22,7 +22,7 @@ Thank you for your interest in contributing. This document covers everything you
 
 ### Prerequisites
 
-- Node.js ^22.12 || ^24 || >=26 to develop and run the tests (vitest 5 requires it; CI uses Node 22). The published package itself still supports Node >= 18.
+- Node.js ^22.18 || ^24.11 || >=26 to develop, build and run the tests (tsup 9 requires this range; vitest 5 accepts ^22.12 || ^24 || >=26; CI uses Node 22). The published package itself still supports Node >= 18.
 - npm >= 9
 - An ethers.js v6 compatible environment
 
@@ -37,7 +37,7 @@ npm install
 Verify everything works:
 
 ```bash
-npm run lint && npm run typecheck && npm test && npm run build
+npm run lint && npm run typecheck && npm test && npm run build && npm run format:check
 ```
 
 ---
@@ -87,7 +87,7 @@ test/
 2. Make your changes — keep commits focused and atomic.
 3. Run the full check suite before opening a PR:
    ```bash
-   npm run lint && npm run typecheck && npm test && npm run format:check
+   npm run lint && npm run typecheck && npm test && npm run build && npm run format:check
    ```
 4. Push your branch and open a pull request against `main`.
 
@@ -129,7 +129,7 @@ Run `npm run lint` to check. Most issues are auto-fixable with `npm run lint -- 
 
 ### Formatting
 
-Prettier with the project `.prettierrc`. Run `npm run format` before committing. The CI will fail on formatting violations.
+Prettier with the project `.prettierrc`. Run `npm run format` before committing. The CI workflow does not run `format:check`, so check formatting locally before opening a PR (`npm run format:check`).
 
 ---
 
@@ -170,7 +170,7 @@ describe("MyModule", () => {
 - **Update the changelog** — describe your change under the topmost section of `CHANGELOG.md`; if the latest version is already released, add a `## [Unreleased]` section above it.
 - **Update docs** — if you add or change a public method, update the API Reference table in `README.md`. Every ` ```typescript ` block of the README is compiled against the source by `npm run check:docs` (part of `npm run typecheck` and CI), and every top-level `interface` / `type` declared in a block must be an exported type and is asserted strictly identical to it (so a documented type that is not exported fails the check). Prose, tables and comments are not checked. A nested interface/type, enum, class or namespace member that reuses an exported type's name also fails. Any TS/JS-like fence other than `typescript` / `ts` (for example `tsx`, `js`) fails too: put `<!-- docs:skip <reason> -->` on the line before a fence only for pseudo-code, with a reason.
 - **Tests required** — PRs without tests for new behavior will not be merged.
-- The CI must pass (lint + typecheck + tests + build) before review.
+- The CI must pass (lint + typecheck + tests + build) before review, and `npm run format:check` should be clean (CI does not check it).
 
 ---
 
