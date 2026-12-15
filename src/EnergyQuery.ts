@@ -425,8 +425,9 @@ export class EnergyQuery {
   // ---------------------------------------------------------------------------
 
   /**
-   * Returns every energy type entity the subgraph knows (ids 0-255, hence `first: 256`, which can
-   * never truncate), sorted by numeric id. Despite the name it also returns types that were
+   * Returns every energy type entity the subgraph knows (ids 1-255; id 0 is the consumer sentinel
+   * and never an entity, `first: 256` is a harmless margin that can never truncate), sorted by
+   * numeric id. Despite the name it also returns types that were
    * removed: check `registered` (removed types stay with `registered: false` and keep their totals).
    */
   async getEnergyTypes(): Promise<SubgraphEnergyType[]> {

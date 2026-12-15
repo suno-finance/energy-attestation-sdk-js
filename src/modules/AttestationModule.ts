@@ -12,7 +12,7 @@ import { encodeAttestationData, decodeAttestationData, computeToTimestamp } from
 import { DEFAULT_ZERO_PERIOD_METHOD, TOPIC0_ATTESTED } from "../constants.js";
 import { findEventLog, findAllEventLogs } from "../utils/events.js";
 import { decodeContractError, ConfigurationError } from "../errors.js";
-import { getTxOverrides } from "../utils/transaction.js";
+import { getTxOverrides, txHashOf } from "../utils/transaction.js";
 
 const UINT64_MAX = (1n << 64n) - 1n;
 
@@ -74,7 +74,7 @@ async function submitAttestation(
       },
       overrides,
     );
-    sentHash = tx.hash as string | undefined;
+    sentHash = txHashOf(tx);
 
     const receipt = await tx.wait();
 
@@ -194,9 +194,16 @@ export class AttestationModule {
    * Replaces an existing attestation by submitting a corrected one and revoking the original.
    * The replacement must cover the exact same time period as the original.
    * @param params - The attestation parameters plus `refUID` of the attestation to replace.
-   * @returns The new attestation UID and transaction hash.
+   * @returns The new attestation UID and the hash of the FIRST transaction (the replacement).
    * @throws {ConfigurationError} If the original attestation does not exist, is already replaced, or the period does not match.
    * @throws {ContractRevertError} If the resolver or EAS contract reverts.
+   *
+   * This is two transactions. If the second one (the EAS revoke of the old UID) fails, the
+   * replacement is already final on-chain but the thrown error does NOT carry its uid or hash
+   * (its `txHash`, if any, is the revoke's). Find the replacement with
+   * `sdk.read.getReplacementUID(refUID)` or `sdk.read.getAttestedPeriodUID(...)`, and do not call
+   * this method again; retry only `revokeAttestation(refUID)` (README: "Correcting a previous
+   * attestation").
    */
   async overwriteAttestation(params: OverwriteAttestParams): Promise<AttestResult> {
     await validateOverwriteParams(this.ctx, params);
@@ -214,7 +221,7 @@ export class AttestationModule {
         },
         overrides,
       );
-      sentHash = revokeTx.hash as string | undefined;
+      sentHash = txHashOf(revokeTx);
       await revokeTx.wait();
     } catch (error) {
       throw decodeContractError(
@@ -280,7 +287,7 @@ export class AttestationModule {
         [{ schema: this.ctx.schemaUID, data: attestationData }],
         overrides,
       );
-      sentHash = tx.hash as string | undefined;
+      sentHash = txHashOf(tx);
       const receipt = await tx.wait();
 
       const uids = findAllEventLogs(receipt, this.ctx.eas.interface, TOPIC0_ATTESTED).map(
@@ -412,7 +419,7 @@ export class AttestationModule {
         },
         overrides,
       );
-      sentHash = tx.hash as string | undefined;
+      sentHash = txHashOf(tx);
       const receipt = await tx.wait();
       return { txHash: receipt.hash as string };
     } catch (error) {

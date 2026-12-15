@@ -147,6 +147,14 @@ export class ContractRevertError extends EnergySDKError {
    */
   public readonly description: string | undefined;
 
+  /**
+   * The last transaction hash the SDK received from the node for this call, same semantics as
+   * `TransactionError.txHash`: set when a transaction was broadcast and then reverted (or an
+   * earlier retry attempt was broadcast); `undefined` when the SDK never received a hash (for
+   * example a revert found while estimating gas) and for errors from `decodeRevertData`.
+   */
+  public readonly txHash?: string;
+
   constructor(
     public readonly errorName: string,
     public readonly errorArgs: Record<string, unknown>,
@@ -165,9 +173,11 @@ export class ContractRevertError extends EnergySDKError {
     public readonly matchedSources: readonly ("registry" | "resolver")[] = source === "unknown"
       ? []
       : [source],
+    txHash?: string,
   ) {
     super(`Contract reverted: ${errorName} (source: ${source})`);
     this.name = "ContractRevertError";
+    if (txHash !== undefined) this.txHash = txHash;
     this.description = describeContractError(errorName, errorArgs);
   }
 }
@@ -211,7 +221,7 @@ export function decodeContractError(
         for (const [key, value] of Object.entries(decoded.args.toObject())) {
           args[key] = typeof value === "bigint" ? value.toString() : value;
         }
-        return new ContractRevertError(decoded.name, args, data, "registry");
+        return new ContractRevertError(decoded.name, args, data, "registry", undefined, txHash);
       }
     } catch {
       // Not a registry error, try resolver
@@ -224,13 +234,13 @@ export function decodeContractError(
         for (const [key, value] of Object.entries(decoded.args.toObject())) {
           args[key] = typeof value === "bigint" ? value.toString() : value;
         }
-        return new ContractRevertError(decoded.name, args, data, "resolver");
+        return new ContractRevertError(decoded.name, args, data, "resolver", undefined, txHash);
       }
     } catch {
       // Not a resolver error either
     }
 
-    return new ContractRevertError("UnknownError", {}, data, "unknown");
+    return new ContractRevertError("UnknownError", {}, data, "unknown", undefined, txHash);
   }
 
   return new TransactionError(err.message ?? "Transaction failed", error, txHash);

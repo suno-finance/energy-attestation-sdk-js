@@ -19,6 +19,12 @@ function rpc(provider: SDKContext["provider"]): RpcProvider {
   return provider as unknown as RpcProvider;
 }
 
+/** The hash of a transaction response when it carries a non-empty one, else `undefined`. */
+export function txHashOf(tx: unknown): string | undefined {
+  const hash = (tx as { hash?: unknown } | null | undefined)?.hash;
+  return typeof hash === "string" && hash !== "" ? hash : undefined;
+}
+
 export async function getTxOverrides(ctx: SDKContext): Promise<TxOverrides> {
   const multiplier = BigInt(Math.max(1, Math.floor(ctx.tx.maxFeeMultiplier)));
 
@@ -65,7 +71,7 @@ export async function sendTx(
     try {
       const overrides = await getTxOverrides(ctx);
       const tx = await call(overrides);
-      if (typeof tx.hash === "string" && tx.hash !== "") sentHash = tx.hash;
+      sentHash = txHashOf(tx) ?? sentHash;
       return (await tx.wait()) as TxReceipt;
     } catch (error) {
       // Don't retry deterministic contract reverts (they have encoded error data).

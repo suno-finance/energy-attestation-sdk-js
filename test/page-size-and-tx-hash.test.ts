@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { EnergyQuery } from "../src/EnergyQuery.js";
 import { Network } from "../src/types.js";
-import { ConfigurationError, TransactionError } from "../src/errors.js";
+import { ConfigurationError, ContractRevertError, TransactionError } from "../src/errors.js";
 import { AttestationModule } from "../src/modules/AttestationModule.js";
 import { sendTx } from "../src/utils/transaction.js";
-import { createMockContext, getMock } from "./helpers/mocks.js";
+import { createMockContext, encodeRegistryError, getMock } from "./helpers/mocks.js";
 
 function fetchReturning(data: unknown) {
   return vi.fn().mockResolvedValue({
@@ -176,6 +176,30 @@ describe("TransactionError.txHash", () => {
       .mockRejectedValueOnce(new Error("second attempt never sent"));
     const err = await sendTx(call, ctx).catch((e) => e);
     expect((err as TransactionError).txHash).toBe("0x1");
+  });
+
+  it("a revert on a later attempt carries the hash of the earlier broadcast attempt", async () => {
+    const ctx = createMockContext({
+      tx: { minPriorityFeeGwei: 25, maxFeeMultiplier: 2, retryCount: 1, retryDelayMs: 0 },
+    });
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ hash: "0xA", wait: () => Promise.reject(new Error("timeout")) })
+      .mockRejectedValueOnce({ data: encodeRegistryError("WatcherIsSuspended", [1n]) });
+    const err = await sendTx(call, ctx).catch((e) => e);
+    expect(err).toBeInstanceOf(ContractRevertError);
+    expect((err as ContractRevertError).errorName).toBe("WatcherIsSuspended");
+    expect((err as ContractRevertError).txHash).toBe("0xA");
+  });
+
+  it("a revert from a call that never produced a hash has no txHash", async () => {
+    const ctx = createMockContext();
+    const call = vi
+      .fn()
+      .mockRejectedValue({ data: encodeRegistryError("WatcherIsSuspended", [1n]) });
+    const err = await sendTx(call, ctx).catch((e) => e);
+    expect(err).toBeInstanceOf(ContractRevertError);
+    expect((err as ContractRevertError).txHash).toBeUndefined();
   });
 
   it("sendTx reports the newest hash when several attempts were broadcast", async () => {
