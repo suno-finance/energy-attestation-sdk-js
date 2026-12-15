@@ -62,8 +62,9 @@ export type AggregateReadingsInput = Omit<ReadingsAttestation, "energyWh"> & {
 
 export interface AggregateReadingsOptions {
   /**
-   * IANA time zone name, e.g. `"America/Bogota"`. Default: `"UTC"`, which
-   * reproduces the subgraph's daily snapshots.
+   * IANA time zone name, e.g. `"America/Bogota"`. Default: `"UTC"`, which applies the
+   * subgraph's daily-snapshot day rule (attestations without consistent readings are listed in
+   * `unresolved` here, whereas the subgraph spreads them proportionally).
    */
   timeZone?: string;
   /**

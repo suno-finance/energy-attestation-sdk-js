@@ -133,13 +133,13 @@ Each attestation contains:
 npm install energy-attestation-sdk ethers
 ```
 
-> **Requirements:** Node.js >= 18, ethers.js v6
+> **Requirements:** to _use_ the package: Node.js >= 18 (`engines`) and ethers.js `^6.17.0` (peer dependency). Both are unchanged since 1.2.0. To _develop_ this repository you need Node.js >= 22.12, because the test runner (vitest 5) requires it; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <a id="compatibility"></a>
 
 ### Compatibility
 
-**Which versions exist.** The only SDK versions published on npm are 1.2.0 and older; **1.4.0 is the first release with registry v2 support** (1.3.0 was never published and its changes ship inside 1.4.0, see the [CHANGELOG](CHANGELOG.md)). The registry implementation behind the proxy is either **v1** (what Polygon, Celo and Amoy ran before the upgrade) or **v2** (the [core repository](https://github.com/Suno-Finance/energy-attestation-service), branch `feat/registry-v2` until it is merged; its `docs/UPGRADE-v2.md` describes the upgrade). Which network has been upgraded is the registry owner's decision and is announced by the core team; the SDK cannot know it from its configuration, so use the runtime check below.
+**Which versions exist.** The latest SDK version on npm is **1.2.0**. **1.4.0 is the next release and the first with registry v2 support; it is not published yet**, so until it is, `npm install energy-attestation-sdk` gives you 1.2.0 and the v2 features below need this repository's source (1.3.0 was never published and its changes ship inside 1.4.0, see the [CHANGELOG](CHANGELOG.md)). Everything in this README that says 1.4.0 describes that unreleased version. The registry implementation behind the proxy is either **v1** (what Polygon, Celo and Amoy ran before the upgrade) or **v2** (the [core repository](https://github.com/Suno-Finance/energy-attestation-service), branch `feat/registry-v2` until it is merged; its `docs/UPGRADE-v2.md` describes the upgrade). Which network has been upgraded is the registry owner's decision and is announced by the core team; the SDK cannot know it from its configuration, so use the runtime check below.
 
 | SDK version     | Registry implementation behind the proxy | Status                                                                                                                                                                                                                                                                                                                                   |
 | --------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -147,18 +147,18 @@ npm install energy-attestation-sdk ethers
 | 1.4.0           | v1                                       | Every write and on-chain read that exists in 1.2.0 works. The v2-only calls fail (table below). Behind a Nethermind-style node (see [Integrity monitor](#integrity-monitor)) `checkProjectIntegrity` with `sdk.read` throws instead of reporting `watcherSuspended: undefined`; the same page gives the exact handling                   |
 | 1.2.0 and older | v2                                       | Reads, `attest`, `overwriteAttestation` keep working, but `transferWatcherOwnership` / `transferEnergyTypeAdmin` only **propose** (no accept helper), the new errors decode as `UnknownError`; and any copy of the old on-chain contract ABI that you hold still lists the `EnergyRevoked` event, which no registry version ever emitted |
 
-The registry **proxy address never changes** across the upgrade (Polygon and Celo `0xA5B5f895091d79d1f099531cDB8cb896F17ec4C1`, Amoy `0x059D4655941204cf6aaC1cF578Aa9dc5D3ed6B39`); neither does the resolver or the schema UID. The SDK needs **no configuration change** for the upgrade: update the package to 1.4.0. The **subgraph** is a separate matter: see [Subgraph URLs](#subgraph-urls).
+The registry **proxy address never changes** across the upgrade (Polygon and Celo `0xA5B5f895091d79d1f099531cDB8cb896F17ec4C1`, Amoy `0x059D4655941204cf6aaC1cF578Aa9dc5D3ed6B39`); neither does the resolver or the schema UID. The SDK needs **no configuration change** for the upgrade: use SDK 1.4.0 once it is published (see above). The **subgraph** is a separate matter: see [Subgraph URLs](#subgraph-urls).
 
 What happens on a **v1** proxy (before the owner runs `upgradeToAndCall`):
 
-| SDK call                                                                                                                                                  | Behavior on v1                                                                                                                          |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `attest`, `overwriteAttestation`, `attestBatch`, `attestZeroPeriod`, every other write method                                                             | Unchanged                                                                                                                               |
-| `sdk.read.isWatcherSuspended`, `getPendingWatcherOwner`, `getPendingEnergyTypeAdmin`, `getAttestationRecord`, `hasAttestationRecord`, `getProjectContext` | Throw (ethers `CALL_EXCEPTION`, no revert data: the function does not exist)                                                            |
-| `acceptWatcherOwnership`, `acceptEnergyTypeAdmin`, `suspendWatcher`, `unsuspendWatcher`                                                                   | Revert without data (function missing); the SDK throws a `ContractRevertError` with `errorName: "UnknownError"` or a `TransactionError` |
-| `transferWatcherOwnership`, `transferEnergyTypeAdmin`                                                                                                     | **One-step** transfer (the role moves immediately). On v2 the same call only proposes                                                   |
-| `EnergyQuery.checkProjectIntegrity`                                                                                                                       | Works; `report.watcherSuspended` is `undefined`                                                                                         |
-| `EnergyQuery.getWatcherSuspension`                                                                                                                        | Needs a subgraph deployment with v2 support, independent of the registry version                                                        |
+| SDK call                                                                                                                                                  | Behavior on v1                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `attest`, `overwriteAttestation`, `attestBatch`, `attestZeroPeriod`, every other write method                                                             | Unchanged                                                                                                                                                                                                                                                                                                                                                                               |
+| `sdk.read.isWatcherSuspended`, `getPendingWatcherOwner`, `getPendingEnergyTypeAdmin`, `getAttestationRecord`, `hasAttestationRecord`, `getProjectContext` | Throw (ethers `CALL_EXCEPTION`: the function does not exist; the node reports an empty revert, or on Nethermind-style nodes revert data `"revert"`, see below)                                                                                                                                                                                                                          |
+| `acceptWatcherOwnership`, `acceptEnergyTypeAdmin`, `suspendWatcher`, `unsuspendWatcher`                                                                   | Revert without data (function missing); the SDK throws a `ContractRevertError` with `errorName: "UnknownError"` or a `TransactionError`; which one depends on the shape of the node's error, so do not branch on it. `isMissingFunctionRevert` does **not** accept either class (it only classifies a raw ethers `CALL_EXCEPTION`): probe with the read call `isWatcherSuspended` first |
+| `transferWatcherOwnership`, `transferEnergyTypeAdmin`                                                                                                     | **One-step** transfer (the role moves immediately). On v2 the same call only proposes                                                                                                                                                                                                                                                                                                   |
+| `EnergyQuery.checkProjectIntegrity`                                                                                                                       | Works; `report.watcherSuspended` is `undefined`                                                                                                                                                                                                                                                                                                                                         |
+| `EnergyQuery.getWatcherSuspension`                                                                                                                        | Needs a subgraph deployment with v2 support, independent of the registry version                                                                                                                                                                                                                                                                                                        |
 
 `"UnknownError"` is not a `ContractErrorCode` member: it is the `errorName` the SDK puts on a `ContractRevertError` whose revert data is in neither ABI (or is empty-selector data), with `source: "unknown"`.
 
@@ -179,6 +179,8 @@ async function registryIsV2(): Promise<boolean> {
 ```
 
 On v1 the call throws a `CALL_EXCEPTION`, but ethers v6 raises the same code for every RPC failure, which is why the exported classifier `isMissingFunctionRevert(error)` exists. It returns `true` only when the node's own error text (`error.info.error.message`) contains "revert" (geth: "execution reverted") or the revert data is exactly `"0x"` (anvil, hardhat), and never for recognised pruned-state errors (limit: if a node paired a pruned-state message with data `0x`, ethers drops the node text and it would be read as v1; no major client is known to do this). Nethermind answers a missing function with "VM execution error." and data `"revert"`, which the classifier deliberately treats as unknown (it propagates). `checkProjectIntegrity` applies the same rule.
+
+**Behind a Nethermind-style node `registryIsV2()` rethrows on v1, always.** The SDK offers no other version probe and does not know which of its built-in default RPCs run which client software (it knows neither that nor whether they serve historical state). Your options: use an RPC that answers like geth (own node or provider; test it once against a v1 registry), configure the registry version per network yourself, or inspect the implementation behind the proxy (the core repository's `scripts/registry-v2-snapshot.ts` reports whether the current implementation is the v1 baseline).
 
 ### Graph API key
 
@@ -353,7 +355,7 @@ const { uid: newUid, txHash } = await sdk.attestations.overwriteAttestation({
 3. Check the old attestation on EAS first: if the revoke transaction was actually sent and only waiting for it failed (timeout, dropped connection), it may already be mined, and a second revoke would revert (`AlreadyRevoked`). The SDK has no wrapper for it: call `getAttestation(refUID)` on the EAS contract (address `getNetworkConfig(network).eas`) or open the attestation in an EAS explorer, and look at its `revocationTime` (`0` while not revoked). The retry's failure would surface as a `ContractRevertError` with `errorName: "UnknownError"`, because `AlreadyRevoked` is an EAS error, not in the SDK's ABIs.
 4. If it is not revoked, retry only the revoke: `await sdk.attestations.revokeAttestation(refUID)`. This is allowed because the old attestation is now replaced (see below).
 
-The data is correct throughout; the only loss is cosmetic (the old attestation is not yet shown as revoked on the EAS explorer). `estimateOverwriteAttestationGas` returns the gas of both transactions (the revoke estimate falls back to 50000 when it cannot be simulated, which is the case before the first transaction is mined).
+The data is correct throughout; the only loss is cosmetic (the old attestation is not yet shown as revoked on the EAS explorer). `estimateOverwriteAttestationGas` returns one `bigint`: the sum of the gas of both transactions (the revoke estimate falls back to 50000 when it cannot be simulated, which is the case before the first transaction is mined).
 
 > **Important:** The replacement must cover the **exact same time period** (same `fromTimestamp` and derived `toTimestamp`). Only the readings, method, and metadata can change.
 
@@ -366,7 +368,7 @@ All read methods are **gas-free** view calls:
 ```typescript
 // Project info
 const project = await sdk.read.getProject(projectId);
-console.log(`${project.name} — type: ${project.energyType}, active: ${project.registered}`);
+console.log(`${project.name} — type: ${project.energyType}, registered: ${project.registered}`);
 
 // Energy totals (in Wh)
 const generated = await sdk.read.getTotalGeneratedEnergy(projectId);
@@ -419,7 +421,8 @@ const attestations = await query.getAttestations({
   fromTimestamp_lte: "1710000000",
 });
 
-// Daily energy snapshots for charting
+// Daily energy snapshots for charting (an array, no hasMore: at most `first` rows, default 365;
+// for a longer window use query.iterateDailySnapshots, see "Paging limits")
 const snapshots = await query.getDailySnapshots({
   projectId: "42",
   dateFrom: "2025-01-01",
@@ -459,11 +462,12 @@ const { days, totalWh, unresolved } = await query.getDailyEnergy("42", {
 });
 // days => [{ date: "2025-01-01", wh: 1250000n }, ...]  (wh is a bigint)
 
-// Or on attestations you already hold (an ARRAY of attestations: use `.items` of a page,
-// and request `replaced: false`, or let the helper skip replaced ones, which is its default)
+// Or on attestations you already hold (an ARRAY of attestations; the helper skips replaced ones by
+// default). Collect ALL of them: a single getAttestations page holds at most `first` (100) rows.
 import { aggregateReadingsByDay } from "energy-attestation-sdk";
-const page = await query.getAttestations({ projectId: "42", replaced: false });
-const result = aggregateReadingsByDay(page.items, { timeZone: "America/Bogota" });
+const all = [];
+for await (const a of query.iterateActiveAttestations({ projectId: "42" })) all.push(a);
+const result = aggregateReadingsByDay(all, { timeZone: "America/Bogota" });
 ```
 
 `getDailyEnergy(projectId, options)` details, all from the implementation:
@@ -476,11 +480,10 @@ const result = aggregateReadingsByDay(page.items, { timeZone: "America/Bogota" }
 ```typescript
 import { aggregateReadingsByDay } from "energy-attestation-sdk";
 
-const projects = await query.getProjects({ watcherId: "1", first: 1000 });
+const projectIds: string[] = [];
+for await (const p of query.iterateProjects({ watcherId: "1" })) projectIds.push(p.id);
 const attestations = [];
-for await (const a of query.iterateActiveAttestations({
-  projectIds: projects.items.map((p) => p.id),
-})) {
+for await (const a of query.iterateActiveAttestations({ projectIds })) {
   attestations.push(a);
 }
 const perWatcher = aggregateReadingsByDay(attestations, { timeZone: "America/Bogota" });
@@ -489,11 +492,50 @@ console.log(perWatcher.days.length, perWatcher.totalWh, perWatcher.unresolved.le
 
 A monthly figure is the sum of the `wh` of the days of that month (there is no monthly helper): `days.filter((d) => d.date.startsWith("2025-01")).reduce((sum, d) => sum + d.wh, 0n)`.
 
-**Which day a reading belongs to (exact rule).** Reading `i` of an attestation with `n` readings starts at `fromTimestamp + i * (toTimestamp - fromTimestamp) / n` (integer division). The whole reading is assigned to the calendar day, **in the requested `timeZone`**, that contains its **start**; a reading is never split across days. The default time zone is `"UTC"`, which reproduces `getDailySnapshots`. Consequences:
+**Which day a reading belongs to (exact rule).** Reading `i` of an attestation with `n` readings starts at `fromTimestamp + i * (toTimestamp - fromTimestamp) / n` (integer division). The whole reading is assigned to the calendar day, **in the requested `timeZone`**, that contains its **start**; a reading is never split across days. The default time zone is `"UTC"`, which applies the same day rule as `getDailySnapshots`: for attestations whose readings are consistent, summing the snapshot rows of the active attestations gives the same days and values. They differ for attestations without (or with inconsistent) readings: the subgraph spreads their energy proportionally over the UTC days of the period, whereas `getDailyEnergy` / `aggregateReadingsByDay` never spread and list them in `unresolved`. Consequences:
 
 - West of UTC, a reading that starts at 00:00 UTC belongs to the **previous** local day. Three daily readings (10, 20, 30 Wh) starting 2024-01-02T00:00Z give `America/Bogota` (UTC-5) `2024-01-01=10, 2024-01-02=20, 2024-01-03=30`, and `UTC` or `Europe/Madrid` (UTC+1 in January) `2024-01-02=10, 2024-01-03=20, 2024-01-04=30`.
 - Days come from the zone's own calendar, so DST is followed and a local day can have 23 or 25 hours. 48 hourly readings of 1 Wh starting 2024-03-30T22:00Z in `Europe/Madrid` give `2024-03-30=1, 2024-03-31=23, 2024-04-01=24` (Madrid skipped an hour on 2024-03-31).
 - Optional `dayAssignment: "midpoint"` (on `aggregateReadingsByDay` and `getDailyEnergy`, default `"start"`) assigns reading `i` of `n` to the day containing `from + floor((2i+1)*(to-from)/(2n))` (integer seconds) instead of its start. With it the Bogota example above becomes `2024-01-02=10, 2024-01-03=20, 2024-01-04=30`. When the span does not divide evenly the floors matter: with `to-from = 3` s and `n = 4`, start offsets are `0,0,1,2` and midpoint offsets are `0,1,1,2`. It only changes which day a whole reading lands on, never splits it, and does **not** reconcile with `getDailySnapshots` (which always uses the start); keep the default when you compare against snapshots.
+
+**Input and result types of `aggregateReadingsByDay` (and of `evaluateProjectIntegrity`).** All are exported from the package root. Each declaration below is asserted identical to the exported type by `npm run check:docs`. Values are **strings, exactly as the subgraph returns them** (not `bigint` or `number`: convert with `String(...)` if you hold bigints from your own database or from events). `ReadingsAttestation` is what `evaluateProjectIntegrity({ activeAttestations })` takes (all fields required except `replaced`); `AggregateReadingsInput` is what `aggregateReadingsByDay` takes, which also accepts an attestation without `energyWh` (reported as unknown, never as 0). `replaced` is optional: a missing value means "not replaced".
+
+```typescript
+import type { SubgraphEnergyAttestation } from "energy-attestation-sdk";
+
+type ReadingsAttestation = Pick<
+  SubgraphEnergyAttestation,
+  "id" | "fromTimestamp" | "toTimestamp" | "energyWh" | "readings"
+> &
+  Partial<Pick<SubgraphEnergyAttestation, "replaced">>;
+
+type AggregateReadingsInput = Omit<ReadingsAttestation, "energyWh"> & {
+  energyWh?: string | null;
+};
+
+interface DailyEnergy {
+  date: string; // YYYY-MM-DD in the requested time zone
+  wh: bigint;
+}
+
+type UnresolvedReason = "empty_readings" | "invalid_period";
+
+interface UnresolvedAttestation {
+  id: string;
+  energyWh: string | null; // echoed as given; null = unknown (not zero)
+  reason: UnresolvedReason;
+  fromTimestamp: string; //   Unix seconds
+  toTimestamp: string; //     Unix seconds, exclusive
+}
+
+interface AggregateReadingsResult {
+  days: DailyEnergy[]; //                 ascending; days without readings are not included
+  totalWh: bigint; //                     sum of days[].wh
+  unresolved: UnresolvedAttestation[]; // NOT part of days / totalWh
+}
+```
+
+`unresolved[].reason` has exactly two values: `"empty_readings"` (the attestation has no readings in the data you gave, so it cannot be split into days; also what a replacement looks like on a subgraph that did not index its readings) and `"invalid_period"` (`toTimestamp <= fromTimestamp`, so the reading start times are undefined).
 
 `unresolved` entries are `{ id, energyWh, reason, fromTimestamp, toTimestamp }` (periods as Unix-second strings, always set), so a consumer can spread an attestation's `energyWh` itself. `energyWh` is `null` when the input attestation had none: **unknown, not zero**. An attestation with no readings and no `energyWh` is therefore listed as `empty_readings` with `energyWh: null`; one with a known `energyWh` of `0` is not listed. `energyWh` is read only for attestations that end up in `unresolved` and is echoed exactly as given; a malformed value (including `""`, whitespace-only and negative values) throws `ConfigurationError` there, while valid readings aggregate regardless of `energyWh`. A malformed reading throws `ConfigurationError` whenever the attestation's readings are processed; for a zero or negative span the readings are never parsed and the attestation is reported as `invalid_period` instead. `getDailyEnergy` rejects an unknown `timeZone` or `dayAssignment` before downloading anything.
 
@@ -754,7 +796,7 @@ import { EnergyQuery } from "energy-attestation-sdk";
 // query: an EnergyQuery on a deployment WITH registry v2 support (see "Subgraph URLs")
 async function reconcile(query: EnergyQuery): Promise<void> {
   // 1. Projects that count: their watcher is not suspended right now. (iterateProjects pages with
-  //    `skip`, capped at 5000 by The Graph: beyond that, loop per watcher with `{ watcherId }`.)
+  //    `skip`, capped at 5000 by The Graph: beyond that, loop over the watcher ids on-chain, `1 .. getNextWatcherId() - 1`, with `{ watcherId }`.)
   const counted = new Map<string, string | null>(); // projectId -> energy type id (null = consumer)
   for await (const project of query.iterateProjects({ includeWatcherSuspension: true })) {
     if (!project.watcher.suspended) counted.set(project.id, project.energyType?.id ?? null);
@@ -796,7 +838,7 @@ async function reconcile(query: EnergyQuery): Promise<void> {
 }
 ```
 
-Equality is guaranteed only under the subgraph's own invariants: no period skipped as out of range, no replacement of a legacy (pre-v2) attestation whose caller-supplied `oldEnergyWh` differed from the indexed energy, and the queries not racing the indexer (they are not pinned to one block; re-run on a mismatch). On a deployment without v2 support there is no suspension concept: every watcher counts, `includeWatcherSuspension` fails with `SubgraphSuspensionFieldsMissingError`, and you drop the filter.
+Equality is guaranteed only under the subgraph's own invariants: no period skipped as out of range, no replacement of a legacy (pre-v2) attestation whose `oldEnergyWh` differed from the indexed energy (for such an attestation the registry has no record, so it trusts the value the resolver passes, the sum of the old attestation's readings; you cannot set it through the SDK), and the queries not racing the indexer (they are not pinned to one block; re-run on a mismatch). On a deployment without v2 support there is no suspension concept: every watcher counts, `includeWatcherSuspension` fails with `SubgraphSuspensionFieldsMissingError`, and you drop the filter.
 
 On a deployment that indexed replacements without their readings (`readings: []`, see the CHANGELOG notes), `getDailyEnergy` lists them as `unresolved` / `empty_readings` and `checkProjectIntegrity` reports `ATTESTATION_READINGS_EMPTY`; what that deployment's own daily snapshots did for them is decided by its handler (the current handler spreads the energy proportionally), so day-level figures can differ from a readings-based series until it is redeployed.
 
@@ -1021,6 +1063,8 @@ const sdk = await EnergySDK.fromSigner({
 });
 ```
 
+**What `retryCount` does (exactly).** The default is `0`: no retry. When set, it applies **only** to the writes that go through the SDK's shared sender: every method of `sdk.watchers`, `sdk.projects`, `sdk.attesters` and `sdk.energyTypes`. It does **not** apply to `sdk.attestations` (`attest`, `attestZeroPeriod`, `attestBatch`, `overwriteAttestation`, `revokeAttestation`), which send once. A retry covers the whole attempt (fee lookup, send and waiting for the receipt) and happens for every failure that carries no revert `data`: connection errors, timeouts, rate limits, but also a failure while _waiting_ for a receipt, after the transaction was already broadcast. So a retry **can broadcast the same call a second time** even though the first was mined; for a non-idempotent call such as `createWatcher` or `createProject` that can create a duplicate. A deterministic contract revert (it carries `data`) is never retried. Leave `retryCount` at `0` unless the call is safe to repeat. `TransactionError` carries only `originalError` (the raw ethers error, which may include the transaction or receipt but is not guaranteed to): there is no transaction hash on the SDK error. After a timeout, check the effect on-chain instead (for an attestation, `sdk.read.getAttestedPeriodUID(projectId, fromTimestamp, toTimestamp)` is non-zero once it was recorded). The SDK waits for the ethers default of **1 confirmation** and has no option to change it.
+
 ### `EnergyQueryConfig`
 
 | Field         | Type      | Required | Description                                                                                                                          |
@@ -1065,6 +1109,15 @@ One consistent statement of what this release does (taken from `src/networks.ts`
 1. **Every supported network has a built-in default subgraph URL** (`https://gateway.thegraph.com/api/subgraphs/id/<id>`): Amoy `33b8nJcqxLyH96eSyyHC9vsdvHifUXejLzMEtqLeySBC`, Polygon `D8AgWoxUr3aDgWQCEy2hVeU8hnsrs5N3vmPSeGMphgEi`, Celo `9BM6kQzg7jtcbnphW7UXCGMmvJ2QtDkxnU8fqDYinUx1`. `new EnergyQuery({ network })` therefore never fails for lack of a URL on these networks; it throws `ConfigurationError` ("No subgraph URL available ...") only for a network without one, which cannot happen with the current `Network` enum.
 2. **Those defaults are the existing deployments, which predate the registry v2 schema.** They have no suspension fields (`suspended`, `suspendedReason`, `suspendedAt`, `pendingOwner`, `suspensions`) and their `Protocol` / `EnergyType` totals do not know about suspension. Everything in `EnergyQuery` that does not opt into suspension works on them.
 3. **The registry v2 subgraph (the one with the suspension fields and the exclusion-aware global totals) is not deployed yet and its URL is not known to this SDK.** It is a new subgraph version that syncs from scratch, and its deployment is announced separately by the core team. **Until then, and whenever you need a specific deployment, pass `subgraphUrl` explicitly.** The SDK does not guess or rewrite the default table. If the new version were published under one of the existing subgraph ids the default URL would start serving it, but the SDK does not assume that: verify with the probe below.
+
+**What the old deployments do once a network's registry is upgraded, and what is not known.** Taken from the core repository (`docs/UPGRADE-v2.md`, section "Off-chain consumers", branch `feat/registry-v2`):
+
+- A v1-schema subgraph left running after the on-chain upgrade **ignores the new v2 events** (suspensions and ownership/admin proposals). Its suspension data, pending owner/admin and exclusion-aware global totals are therefore missing, as item 2 says. The event signatures of the v1 events did not change.
+- The core documentation does **not** say whether the old mappings stay correct for everything else under v2. Two behaviors changed in v2 and what an old mapping does with them is not documented: `EnergyReplaced.oldEnergyWh` is now the registry's stored value for v2 attestations, and `WatcherOwnershipTransferred` is now emitted only when the new owner accepts. Do not assume more than "non-suspension reads keep answering"; confirm figures you depend on with `checkProjectIntegrity` against the chain.
+- **Replacement readings.** The mapping that indexes `EnergyReplaced.newReadings` belongs to the same unreleased subgraph code (version label 0.0.6, which the core docs say was never deployed). A deployment built before it returns `readings: []` for replacement attestations. The core documentation does not say whether the three current default deployments are such builds, and the SDK cannot know: treat them as affected until the core team says otherwise, and detect it per project (`checkProjectIntegrity` reports `ATTESTATION_READINGS_EMPTY`; `getDailyEnergy` lists the attestation in `unresolved` with reason `empty_readings`).
+- **The v2 subgraph is a new version that is reindexed from the start block**, so it must fully resync before its figures are complete. The core team plans to deploy and sync it before each network's on-chain upgrade. Its URL is not known yet (item 3).
+
+**How to tell whether a deployment has finished syncing.** `EnergyQuery` has **no public method for The Graph's `_meta`** (a known gap). Only `checkProjectIntegrity` reads it internally: its report carries `subgraphBlock` (the block the indexer has reached) and `hasIndexingErrors`. Compare `report.subgraphBlock` with the chain head (`await provider.getBlockNumber()`); a deployment still far behind has low totals. You can also POST the standard query `{ _meta { block { number } hasIndexingErrors } }` to your subgraph URL yourself.
 
 **How to find or pass the right URL.**
 
@@ -1164,6 +1217,7 @@ sdk.read; //         ReadModule       — query on-chain state (view functions, 
 | Energy type ids: `createProject(..., energyType)`, `registerEnergyType(id, ...)`, `removeEnergyType(id)`, `isEnergyTypeRegistered(id)`, `getEnergyTypeName(id)`, `Project.energyType`                                  | `number` (0 to 255; the `EnergyType` enum values are numbers)                                                                                                                                                                                                                     |
 | Timestamps in params (`fromTimestamp`)                                                                                                                                                                                 | `number \| bigint`; timestamps **read** from the chain are `bigint`                                                                                                                                                                                                               |
 | `EnergyQuery` (subgraph): ids, timestamps, energies, block numbers and the id / timestamp / address filter values (`watcherId`, `projectId`, `fromTimestamp_gte`, `owner`, ...)                                        | `string`; `first` and `skip` are `number`, flags such as `registered` and `replaced` are `boolean`; only counters (`totalWatchers`, `totalProjects`, `totalAttestations`, `projectCount`, `attestationCount`) are `number`; `subgraphBlock` in the integrity report is a `number` |
+| Small bounded values read from the chain: `AttestationData.readingCount` and `readingIntervalMinutes`, `getProjectType`, `getProjectEnergyType`, `ProjectContext.energyType`                                           | `number`                                                                                                                                                                                                                                                                          |
 | Energies read from the chain (`getTotalGeneratedEnergy`, ...) and `readings`                                                                                                                                           | `bigint`                                                                                                                                                                                                                                                                          |
 
 Additionally, the SDK exposes the underlying ethers.js objects for advanced use:
@@ -1245,7 +1299,7 @@ Admin-only operations for managing the energy type registry. The caller must be 
 | `overwriteAttestation(params)` | `{ uid, txHash }`    | Replace a previous attestation (correction flow)                  |
 | `attestBatch(params[])`        | `{ uids[], txHash }` | Submit multiple attestations in a single transaction              |
 | `attestZeroPeriod(params)`     | `{ uid, txHash }`    | Record a zero-energy period; replaceable later with real readings |
-| `revokeAttestation(uid)`       | `{ txHash }`         | Invalidate an attestation without a replacement                   |
+| `revokeAttestation(uid)`       | `{ txHash }`         | Revoke an already replaced attestation (see "Revoking" below)     |
 
 #### `AttestParams`
 
@@ -1287,6 +1341,10 @@ interface ZeroPeriodParams {
 
 > **Prerequisite:** The project must have at least one prior attestation. If `getProjectLastTimestamp()` returns `0` (no prior attestations), `attestZeroPeriod` throws a `ConfigurationError`. Submit a regular `attest()` call first to establish the chain.
 
+#### `attestBatch` semantics
+
+`attestBatch` sends **one** EAS `multiAttest` transaction, so it is **all-or-nothing**: if the registry or resolver rejects any item (a suspended watcher, a non-sequential period, an unauthorized attester...), the whole transaction reverts and no item is recorded. The items are processed in the order of `paramsList`, and each one is validated against the registry state left by the previous ones. Several items for the **same project must therefore be chained in input order**: each `fromTimestamp` must equal the project's last attested timestamp, i.e. the previous item's end (`NonSequentialAttestation` otherwise; only the very first attestation of a project may start anywhere). The SDK does not reorder or chain them for you. A batch cannot contain replacements (it sends `refUID = 0`).
+
 #### `BatchAttestResult`
 
 ```typescript
@@ -1298,7 +1356,7 @@ interface BatchAttestResult {
 
 #### Revoking an attestation
 
-Use `revokeAttestation` to permanently invalidate a specific attestation without providing a replacement. Once revoked, the EAS UID is marked as revoked on-chain.
+`revokeAttestation(uid)` sends the EAS `revoke` for one attestation UID. On the deployed schema its only working use is the **recovery step** of a replacement (revoking a UID the registry already marks as replaced); there is no way to invalidate a current attestation without a replacement. Once revoked, the EAS UID is marked as revoked on-chain.
 
 > **Important:** the deployed `EnergyAttestationResolver` blocks revoking an attestation that is **still current** (it reverts with `DirectRevocationBlocked`) to preserve the sequential attestation chain; revoking one that the registry already marks as **replaced** is allowed. That is exactly how `overwriteAttestation` works: it first submits the replacement (after which the old UID is "replaced"), then revokes the old UID. So `revokeAttestation` on a current attestation always reverts on the deployed schema; use `overwriteAttestation` whenever you have corrected data to submit. Direct revocation of a current attestation is only possible on a schema without the blocking resolver. `revokeAttestation(uid)` of an already replaced UID is the retry step described under [Correcting a previous attestation](#correcting-a-previous-attestation).
 
@@ -1318,10 +1376,10 @@ All methods are **gas-free** view calls — they query on-chain state directly w
 
 | Method                                          | Returns             | Description                                                                                |
 | ----------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------ |
-| `getWatcher(watcherId)`                         | `Watcher`           | Watcher metadata (owner, name, active)                                                     |
-| `getProject(projectId)`                         | `Project`           | Project metadata (watcher, name, energy type)                                              |
-| `isProjectRegistered(projectId)`                | `boolean`           | Whether a project is active                                                                |
-| `isWatcherRegistered(watcherId)`                | `boolean`           | Whether a watcher is active                                                                |
+| `getWatcher(watcherId)`                         | `Watcher`           | Watcher metadata (owner, name, registered); an unknown id returns the zero struct          |
+| `getProject(projectId)`                         | `Project`           | Project metadata (watcher, name, energy type); an unknown id returns the zero struct       |
+| `isProjectRegistered(projectId)`                | `boolean`           | Whether a project is registered (`false` after `deregisterProject` or for an unknown id)   |
+| `isWatcherRegistered(watcherId)`                | `boolean`           | Whether a watcher is registered (`false` for an unknown id)                                |
 | `getProjectLastTimestamp(projectId, blockTag?)` | `bigint`            | Chain tip — where next attestation must start                                              |
 | `getTotalGeneratedEnergy(projectId, blockTag?)` | `bigint`            | Cumulative Wh generated by a project                                                       |
 | `getTotalConsumedEnergy(projectId, blockTag?)`  | `bigint`            | Cumulative Wh consumed by a project                                                        |
@@ -1355,6 +1413,25 @@ All methods are **gas-free** view calls — they query on-chain state directly w
 | `getProjectContext(projectId)`                  | `ProjectContext`    | v2: `{ registered, watcherId, energyType }` in one call                                    |
 | `getOwner()`                                    | `string`            | Current owner of the EnergyRegistry contract                                               |
 | `getPendingOwner()`                             | `string`            | Pending owner during a 2-step ownership transfer (zero address if none)                    |
+
+#### `Watcher` and `Project`
+
+What `getWatcher` / `getProject` return. The registry does not revert for an id that does not exist: it returns the zero struct (`owner` the zero address, `registered: false`, `name: ""`, `watcherId: 0n`, `energyType: 0`). `registered` is the only liveness flag: a deregistered project keeps its data with `registered: false`.
+
+```typescript
+interface Watcher {
+  owner: string; //       checksummed address (ethers)
+  registered: boolean;
+  name: string;
+}
+
+interface Project {
+  watcherId: bigint;
+  registered: boolean;
+  energyType: number; //  0 = consumer, 1-255 = generator of that type (a `number`, see "Numeric types")
+  name: string;
+}
+```
 
 #### `AttestationData`
 
@@ -1414,6 +1491,18 @@ interface WatcherStats {
 
 > BigInt fields (energy totals, timestamps, block numbers) are returned as `string` to avoid JavaScript precision loss. Convert with `BigInt(value)` when arithmetic is needed. Plain counters (`totalWatchers`, `totalProjects`, `totalAttestations`, `projectCount`, `attestationCount`) are `number`. Every field of every returned entity is listed under [Subgraph entity shapes](#subgraph-entity-shapes).
 
+<a id="paging-limits"></a>
+
+#### Paging limits and casing
+
+- **Paged calls** (`getWatchers`, `getProjects`, `getAttestations`, `getActiveAttestations`): `first` defaults to `100`, `skip` to `0`. They ask the subgraph for `first + 1` rows to compute `hasMore`, and The Graph rejects a request for more than 1000 rows, so the **largest usable `first` is 999** (the SDK does not validate or clamp it). `skip` is capped at 5000 by The Graph. To read everything use the `iterate*` helpers instead of one large page.
+- **`getDailySnapshots`** returns a bare array of at most `first` rows (default **365**, no `hasMore`): a longer window is silently cut. Use `iterateDailySnapshots` (same `first` default as page size; at most 999).
+- **`getProjectAttesters` / `getWatcherAttesters`** return bare arrays with `first` default `100` and `skip`; there is no `hasMore`, page with `skip` until a page is shorter than `first`.
+- **Fixed limits inside single calls:** `getEnergyTypes()` asks for the first **50** energy types ordered by id (the registry allows ids up to 255); `getWatcher(id)` embeds at most 100 projects and 100 watcher attesters (use `getProjects({ watcherId })` and `getWatcherAttesters` for the full lists) and its `ownershipHistory`, like `getWatcherOwnershipHistory`, has no explicit limit, so The Graph's default (100) applies; `getWatcherSuspension` returns at most 100 episodes and sets `suspensionsTruncated`.
+- **Timeout:** every request has a fixed 30 s timeout; it is not configurable.
+- **Casing and formats.** `getWatchers({ owner })` and `getAttestations({ attester })` lower-case the address for you. Everything else is sent as given, in particular `getAttestation(uid)`: the subgraph's ids are lowercase hex (as in every result), so pass a lowercase UID (`uid.toLowerCase()`). Addresses **returned** by `EnergyQuery` are the subgraph's lowercase hex; addresses returned by on-chain reads (`sdk.read`, `getOwner`, `getPendingWatcherOwner`...) are checksummed by ethers.
+- `getWatchers({ suspended: true })` selects the suspension fields itself (it implies `includeSuspension`), so `includeSuspension: false` has no effect when `suspended` is given.
+
 #### Protocol
 
 | Method          | Returns                    | Description                                    |
@@ -1422,9 +1511,9 @@ interface WatcherStats {
 
 #### Energy Types
 
-| Method             | Returns                | Description                             |
-| ------------------ | ---------------------- | --------------------------------------- |
-| `getEnergyTypes()` | `SubgraphEnergyType[]` | All registered energy types with totals |
+| Method             | Returns                | Description                                                                               |
+| ------------------ | ---------------------- | ----------------------------------------------------------------------------------------- |
+| `getEnergyTypes()` | `SubgraphEnergyType[]` | Registered energy types with totals (first 50 by id, see [Paging limits](#paging-limits)) |
 
 #### Watchers
 
@@ -1922,7 +2011,7 @@ All three extend `EnergySDKError`. `ContractRevertError` has `errorName: string`
 Projects are classified by their energy source at registration. This classification is **permanent** and determines how readings are accumulated:
 
 - **Consumer** (`energyType = 0`) — readings flow into the **consumed** accumulator
-- **Generator** (`energyType = 1–13`) — readings flow into the **generated** accumulator
+- **Generator** (`energyType = 1–255`; ids 1–13 are the built-in types listed below) — readings flow into the **generated** accumulator
 
 ```typescript
 import { EnergyType } from "energy-attestation-sdk";
@@ -2045,7 +2134,7 @@ The SDK exposes two independent entry points:
 **Key design decisions:**
 
 - Attestations are submitted through EAS's `attest()` function, which triggers the resolver's `onAttest` hook for validation before data is recorded.
-- **Direct revocations are blocked** to preserve the sequential attestation chain. Corrections are always done via the replacement mechanism (`overwriteAttestation`).
+- **Direct revocation of a current attestation is blocked** (`DirectRevocationBlocked`) to preserve the sequential attestation chain. Corrections are always done via the replacement mechanism (`overwriteAttestation`); revoking an already replaced attestation is allowed and is how that mechanism's second transaction works.
 - The resolver can be upgraded independently — just deploy a new one, authorize it on the registry, and pause the old one. No data migration needed.
 - `EnergyQuery` is fully independent — frontends, dashboards, and analytics tools can query indexed data without a wallet or RPC connection.
 

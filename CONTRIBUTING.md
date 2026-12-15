@@ -22,7 +22,7 @@ Thank you for your interest in contributing. This document covers everything you
 
 ### Prerequisites
 
-- Node.js >= 18
+- Node.js >= 22.12 to develop and run the tests (vitest 5 requires it; CI uses Node 22). The published package itself still supports Node >= 18.
 - npm >= 9
 - An ethers.js v6 compatible environment
 
@@ -146,18 +146,18 @@ Prettier with the project `.prettierrc`. Run `npm run format` before committing.
 
 ```typescript
 import { describe, it, expect } from "vitest";
-import { createMockContext, getMock, encodeRegistryError } from "../helpers/mocks.js";
-import { ContractRevertError } from "../../src/errors.js";
+import { createMockContext, getMock } from "../helpers/mocks.js";
+import { MyModule } from "../../src/modules/MyModule.js"; // illustrative: use the module you are testing
 
 describe("MyModule", () => {
   it("returns expected result", async () => {
     const ctx = createMockContext();
-    getMock(ctx.registry, "myMethod").mockResolvedValue(...);
+    getMock(ctx.registry, "myMethod").mockResolvedValue(42n);
 
     const mod = new MyModule(ctx);
-    const result = await mod.myMethod(...);
+    const result = await mod.myMethod(1);
 
-    expect(result).toBe(...);
+    expect(result).toBe(42n);
   });
 });
 ```

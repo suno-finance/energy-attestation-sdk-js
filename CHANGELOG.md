@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.4.0] - 2026-12-14
+## [1.4.0] - Unreleased
 
-First release with **EnergyRegistry v2** support (the registry upgrade behind the unchanged proxy addresses). **The only published versions before it are 1.2.0 and older: 1.3.0 was never published** (npm stops at 1.2.0), so everything developed under that number ships here. This changelog therefore lists every change **relative to 1.2.0**; the `[1.3.0]` heading below only points back here.
+First release with **EnergyRegistry v2** support (the registry upgrade behind the unchanged proxy addresses). **1.4.0 is not published yet: the latest version on npm is 1.2.0, and 1.3.0 was never published** (npm stops at 1.2.0), so everything developed under that number ships here. This changelog therefore lists every change **relative to 1.2.0**; the `[1.3.0]` heading below only points back here.
 
 ### Upgrading from 1.2.0: what can break
 
@@ -71,13 +71,13 @@ Everything that worked in 1.2.0 still works against a v1 registry, with these ex
 
 ### Notes
 
-- Replacement attestations indexed by a subgraph version that did not decode `EnergyReplaced.newReadings` have `readings: []`. Use `checkProjectIntegrity` to detect them; they are fixed once the subgraph is redeployed with the readings mapping.
+- Replacement attestations indexed by a subgraph version that did not decode `EnergyReplaced.newReadings` have `readings: []`. Use `checkProjectIntegrity` to detect them; they are fixed once the subgraph is redeployed with the readings mapping. Whether a given current default deployment is such a build is not stated by the core documentation; the README ("Subgraph URLs") says how to detect it.
 
 ---
 
 ## [1.3.0]
 
-Never published. Its changes are part of [1.4.0](#140---2026-12-14) above.
+Never published. Its changes are part of [1.4.0](#140---unreleased) above.
 
 ---
 
@@ -162,7 +162,7 @@ Never published. Its changes are part of [1.4.0](#140---2026-12-14) above.
 ### Changed
 
 - **`EnergyQuery` list methods** return `PageResult<T>` with cursor metadata instead of bare arrays.
-- **`ReadModule` numeric normalisation** — all contract numeric outputs (IDs, totals, timestamps, arrays) are consistently normalised to `bigint`.
+- **`ReadModule` numeric normalisation** — all contract numeric outputs (IDs, totals, timestamps, arrays) are consistently normalised to `bigint` (small bounded values such as energy type ids and reading counts stay `number`; see the README, "Numeric types of ids").
 - **Network preflight resilience** — `EnergySDK.fromPrivateKey` and `fromSigner` now wrap `provider.getNetwork()` in a timeout and treat DNS / connection failures as recoverable during chain-ID validation.
 
 ### Fixed
