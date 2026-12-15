@@ -1,7 +1,7 @@
 import { isAddress } from "ethers";
-import type { SDKContext, CreateWatcherResult, TxResult } from "../types.js";
+import type { SDKContext, WriteOptions, CreateWatcherResult, TxResult } from "../types.js";
 import { ConfigurationError, decodeContractError } from "../errors.js";
-import { sendTx } from "../utils/transaction.js";
+import { sendTx, withWriteOptions } from "../utils/transaction.js";
 import { findEventLog } from "../utils/events.js";
 import { TOPIC0_WATCHER_REGISTERED } from "../constants.js";
 
@@ -15,10 +15,10 @@ export class WatcherModule {
    * @throws {ConfigurationError} If the WatcherRegistered event is not found in the receipt.
    * @throws {ContractRevertError} If the registry contract reverts.
    */
-  async createWatcher(name: string): Promise<CreateWatcherResult> {
+  async createWatcher(name: string, options?: WriteOptions): Promise<CreateWatcherResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.registerWatcher(name, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
 
     const parsed = findEventLog(receipt, this.ctx.registryInterface, TOPIC0_WATCHER_REGISTERED);
@@ -44,13 +44,17 @@ export class WatcherModule {
    * @throws {ContractRevertError} If the caller is not the current owner (`UnauthorizedWatcherOwner`)
    *   or `newOwner` is the zero address (`ZeroAddress`).
    */
-  async transferWatcherOwnership(watcherId: number | bigint, newOwner: string): Promise<TxResult> {
+  async transferWatcherOwnership(
+    watcherId: number | bigint,
+    newOwner: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     if (!isAddress(newOwner)) {
       throw new ConfigurationError("newOwner must be a valid Ethereum address");
     }
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.transferWatcherOwnership(watcherId, newOwner, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -68,10 +72,13 @@ export class WatcherModule {
    * @throws {ContractRevertError} `UnauthorizedPendingWatcherOwner` if the signer is not the
    *   pending owner, `WatcherNotRegistered` for an unknown watcher.
    */
-  async acceptWatcherOwnership(watcherId: number | bigint): Promise<TxResult> {
+  async acceptWatcherOwnership(
+    watcherId: number | bigint,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.acceptWatcherOwnership(watcherId, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -98,10 +105,14 @@ export class WatcherModule {
    * @throws {ContractRevertError} `OwnableUnauthorizedAccount` if the signer is not the registry
    *   owner, `WatcherNotRegistered`, or `WatcherIsSuspended` if already suspended.
    */
-  async suspendWatcher(watcherId: number | bigint, reason: string): Promise<TxResult> {
+  async suspendWatcher(
+    watcherId: number | bigint,
+    reason: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.suspendWatcher(watcherId, reason, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -118,10 +129,10 @@ export class WatcherModule {
    * @throws {ContractRevertError} `OwnableUnauthorizedAccount` if the signer is not the registry
    *   owner, `WatcherNotSuspended` if the watcher is not suspended.
    */
-  async unsuspendWatcher(watcherId: number | bigint): Promise<TxResult> {
+  async unsuspendWatcher(watcherId: number | bigint, options?: WriteOptions): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.unsuspendWatcher(watcherId, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }

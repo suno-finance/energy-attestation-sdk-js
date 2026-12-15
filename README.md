@@ -1156,6 +1156,37 @@ try {
 }
 ```
 
+<a id="write-options"></a>
+
+**Per-call overrides (`WriteOptions`).** Every write method (each method of `sdk.watchers`, `sdk.projects`, `sdk.attesters`, `sdk.energyTypes`, and `attest`, `attestBatch`, `attestZeroPeriod`, `overwriteAttestation`, `revokeAttestation` of `sdk.attestations`) takes an optional **last** argument with the same two hooks, so you can tell which call a hash belongs to or give one call a different bound. A field set there replaces the SDK-level `tx` value for that call only; a field left out keeps the SDK-level value; the next call without options is back on the SDK-level values. The rules do not change: the hook is called once per broadcast (for `overwriteAttestation` the per-call hook gets both hashes, replacement then revoke, and the per-call bound applies to both receipt waits), it is not awaited and its errors are ignored; `receiptTimeoutMs` must be an integer from 1 to 2147483647 (otherwise the call throws `ConfigurationError` before sending anything) and a receipt timeout is never retried. Gas estimates (`estimate*Gas`) send nothing and take no options.
+
+```typescript
+type WriteOptions = {
+  onTransactionSent?: (txHash: string) => void; // replaces tx.onTransactionSent for this call
+  receiptTimeoutMs?: number; // replaces tx.receiptTimeoutMs for this call, 1..2147483647
+};
+```
+
+```typescript
+const projectId = 7n;
+const toWatcherId = 3n;
+await sdk.projects.proposeProjectTransfer(projectId, toWatcherId, {
+  onTransactionSent: (txHash) => console.log("proposeProjectTransfer", projectId, txHash),
+  receiptTimeoutMs: 300_000,
+});
+
+await sdk.attestations.attest(
+  {
+    projectId: 1,
+    readings: [1500n],
+    readingIntervalMinutes: 60,
+    fromTimestamp: 1_700_000_000,
+    method: "iot",
+  },
+  { onTransactionSent: (txHash) => console.log("attest", txHash) },
+);
+```
+
 ### `EnergyQueryConfig`
 
 | Field         | Type      | Required | Description                                                                                                                          |
@@ -1295,6 +1326,8 @@ sdk.attestations; // AttestationModule — submit and correct energy readings
 sdk.energyTypes; //  EnergyTypeModule — register and manage energy types (admin only)
 sdk.read; //         ReadModule       — query on-chain state (view functions, no gas)
 ```
+
+Every write method in the tables below also accepts an optional last argument, `options?: WriteOptions` (`{ onTransactionSent?, receiptTimeoutMs? }`), that overrides the SDK-level `tx` hooks for that call only ([details](#write-options)); it is left out of the signatures for brevity. `estimate*Gas` methods take none.
 
 <a id="numeric-types"></a>
 

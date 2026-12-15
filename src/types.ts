@@ -226,6 +226,21 @@ export interface TxFeeConfig {
   receiptTimeoutMs?: number;
 }
 
+/**
+ * Per-call overrides for a write method (its last, optional argument). Each field set here
+ * replaces the SDK-level `tx` value of the same name for that call only; a field left
+ * `undefined` keeps the SDK-level value. Same rules as in {@link TxFeeConfig}: the hook is called
+ * once per broadcast and anything it throws is ignored; `receiptTimeoutMs` must be an integer from
+ * 1 to 2147483647 (else the call throws `ConfigurationError` before sending anything) and a
+ * receipt timeout is never retried. Gas estimates (`estimate*Gas`) take no options.
+ */
+export interface WriteOptions {
+  /** Called with each transaction hash of this call (twice for `overwriteAttestation`). */
+  onTransactionSent?: (txHash: string) => void;
+  /** Bound on each receipt wait of this call, in ms. */
+  receiptTimeoutMs?: number;
+}
+
 /** The SDK's resolved write policy: fee and retry fields filled with defaults, hooks optional. */
 export type ResolvedTxConfig = Required<
   Omit<TxFeeConfig, "onTransactionSent" | "receiptTimeoutMs">

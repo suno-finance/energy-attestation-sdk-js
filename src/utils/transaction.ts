@@ -1,6 +1,49 @@
-import type { SDKContext } from "../types.js";
+import type { SDKContext, WriteOptions } from "../types.js";
 import { parseUnits } from "ethers";
-import { decodeContractError, ReceiptTimeoutError } from "../errors.js";
+import { ConfigurationError, decodeContractError, ReceiptTimeoutError } from "../errors.js";
+
+/** Largest delay `setTimeout` honours (2^31 - 1 ms, about 24.8 days); larger values fire at once. */
+export const MAX_RECEIPT_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Validates `onTransactionSent` / `receiptTimeoutMs` (SDK-level `tx` or a per-call options object);
+ * `label` prefixes the field name in the error message (e.g. `tx`, `options`).
+ */
+export function validateTxHooks(hooks: WriteOptions | undefined, label: string): void {
+  if (
+    hooks?.receiptTimeoutMs !== undefined &&
+    !(
+      Number.isSafeInteger(hooks.receiptTimeoutMs) &&
+      hooks.receiptTimeoutMs > 0 &&
+      hooks.receiptTimeoutMs <= MAX_RECEIPT_TIMEOUT_MS
+    )
+  ) {
+    throw new ConfigurationError(
+      `${label}.receiptTimeoutMs must be an integer between 1 and ${MAX_RECEIPT_TIMEOUT_MS} (milliseconds)`,
+    );
+  }
+  if (hooks?.onTransactionSent !== undefined && typeof hooks.onTransactionSent !== "function") {
+    throw new ConfigurationError(`${label}.onTransactionSent must be a function`);
+  }
+}
+
+/**
+ * The context for one write call: `ctx` itself without options, else a copy whose `tx` takes each
+ * field the options set (a field left `undefined` keeps the SDK-level value). Validates the options
+ * first, so an invalid value throws `ConfigurationError` before anything is sent.
+ */
+export function withWriteOptions(ctx: SDKContext, options: WriteOptions | undefined): SDKContext {
+  if (options === undefined) return ctx;
+  validateTxHooks(options, "options");
+  return {
+    ...ctx,
+    tx: {
+      ...ctx.tx,
+      onTransactionSent: options.onTransactionSent ?? ctx.tx.onTransactionSent,
+      receiptTimeoutMs: options.receiptTimeoutMs ?? ctx.tx.receiptTimeoutMs,
+    },
+  };
+}
 
 export interface TxReceipt {
   hash: string;

@@ -26,15 +26,13 @@ import { AttesterModule } from "./modules/AttesterModule.js";
 import { AttestationModule } from "./modules/AttestationModule.js";
 import { ReadModule } from "./modules/ReadModule.js";
 import { EnergyTypeModule } from "./modules/EnergyTypeModule.js";
+import { validateTxHooks } from "./utils/transaction.js";
 
 interface ResolvedAddresses {
   registryAddress: string;
   schemaUID: string;
   easAddress: string;
 }
-
-/** Largest delay `setTimeout` honours (2^31 - 1 ms, about 24.8 days); larger values fire at once. */
-const MAX_RECEIPT_TIMEOUT_MS = 2_147_483_647;
 
 const DEFAULT_TX_POLICY: ResolvedTxConfig = {
   // Celo validators often reject low tips from generic wallet defaults.
@@ -96,24 +94,7 @@ function buildContext(
   if (txOverrides?.minPriorityFeeGwei !== undefined && txOverrides.minPriorityFeeGwei < 0) {
     throw new ConfigurationError("tx.minPriorityFeeGwei must be >= 0");
   }
-  if (
-    txOverrides?.receiptTimeoutMs !== undefined &&
-    !(
-      Number.isSafeInteger(txOverrides.receiptTimeoutMs) &&
-      txOverrides.receiptTimeoutMs > 0 &&
-      txOverrides.receiptTimeoutMs <= MAX_RECEIPT_TIMEOUT_MS
-    )
-  ) {
-    throw new ConfigurationError(
-      `tx.receiptTimeoutMs must be an integer between 1 and ${MAX_RECEIPT_TIMEOUT_MS} (milliseconds)`,
-    );
-  }
-  if (
-    txOverrides?.onTransactionSent !== undefined &&
-    typeof txOverrides.onTransactionSent !== "function"
-  ) {
-    throw new ConfigurationError("tx.onTransactionSent must be a function");
-  }
+  validateTxHooks(txOverrides, "tx");
 
   const registryInterface = new Interface(ENERGY_REGISTRY_ABI);
   const resolverInterface = new Interface(ENERGY_ATTESTATION_RESOLVER_ABI);

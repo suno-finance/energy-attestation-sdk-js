@@ -1,7 +1,7 @@
-import type { SDKContext, CreateProjectResult, TxResult } from "../types.js";
+import type { SDKContext, WriteOptions, CreateProjectResult, TxResult } from "../types.js";
 import type { EnergyType } from "../types.js";
 import { ConfigurationError, decodeContractError } from "../errors.js";
-import { sendTx } from "../utils/transaction.js";
+import { sendTx, withWriteOptions } from "../utils/transaction.js";
 import { findEventLog } from "../utils/events.js";
 import { TOPIC0_PROJECT_REGISTERED } from "../constants.js";
 
@@ -22,6 +22,7 @@ export class ProjectModule {
     watcherId: number | bigint,
     name: string,
     energyType: EnergyType | number,
+    options?: WriteOptions,
   ): Promise<CreateProjectResult> {
     // energyType 0 (consumer) is always valid — the contract allows it without registration.
     const isRegistered =
@@ -32,7 +33,7 @@ export class ProjectModule {
 
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.registerProject(watcherId, name, energyType, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
 
     const parsed = findEventLog(receipt, this.ctx.registryInterface, TOPIC0_PROJECT_REGISTERED);
@@ -54,10 +55,10 @@ export class ProjectModule {
    * @returns The transaction hash.
    * @throws {ContractRevertError} If the contract reverts (e.g. caller is not the watcher owner).
    */
-  async deregisterProject(projectId: number | bigint): Promise<TxResult> {
+  async deregisterProject(projectId: number | bigint, options?: WriteOptions): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.deregisterProject(projectId, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -81,10 +82,11 @@ export class ProjectModule {
   async proposeProjectTransfer(
     projectId: number | bigint,
     toWatcherId: number | bigint,
+    options?: WriteOptions,
   ): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.proposeProjectTransfer(projectId, toWatcherId, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -118,11 +120,12 @@ export class ProjectModule {
   async acceptProjectTransfer(
     projectId: number | bigint,
     expectedToWatcherId: number | bigint,
+    options?: WriteOptions,
   ): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) =>
         this.ctx.registry.acceptProjectTransfer(projectId, expectedToWatcherId, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -137,10 +140,13 @@ export class ProjectModule {
    * @throws {ContractRevertError} `NoPendingProjectTransfer` (also for unknown projects), then
    *   `UnauthorizedWatcherOwner`.
    */
-  async cancelProjectTransfer(projectId: number | bigint): Promise<TxResult> {
+  async cancelProjectTransfer(
+    projectId: number | bigint,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.cancelProjectTransfer(projectId, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -152,10 +158,14 @@ export class ProjectModule {
    * @returns The transaction hash.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async setProjectMetadataURI(projectId: number | bigint, uri: string): Promise<TxResult> {
+  async setProjectMetadataURI(
+    projectId: number | bigint,
+    uri: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.setProjectMetadataURI(projectId, uri, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }

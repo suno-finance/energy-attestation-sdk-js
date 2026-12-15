@@ -6,13 +6,20 @@ import type {
   AttestResult,
   BatchAttestResult,
   TxResult,
+  WriteOptions,
   ZeroPeriodParams,
 } from "../types.js";
 import { encodeAttestationData, decodeAttestationData, computeToTimestamp } from "../encoding.js";
 import { DEFAULT_ZERO_PERIOD_METHOD, TOPIC0_ATTESTED } from "../constants.js";
 import { findEventLog, findAllEventLogs } from "../utils/events.js";
 import { decodeContractError, ConfigurationError } from "../errors.js";
-import { getTxOverrides, txHashOf, waitForReceipt, type TxReceipt } from "../utils/transaction.js";
+import {
+  getTxOverrides,
+  txHashOf,
+  waitForReceipt,
+  withWriteOptions,
+  type TxReceipt,
+} from "../utils/transaction.js";
 
 const UINT64_MAX = (1n << 64n) - 1n;
 
@@ -186,8 +193,8 @@ export class AttestationModule {
    * @throws {ConfigurationError} If the params fail validation.
    * @throws {ContractRevertError} If the resolver or EAS contract reverts.
    */
-  async attest(params: AttestParams): Promise<AttestResult> {
-    return submitAttestation(this.ctx, params, ZeroHash);
+  async attest(params: AttestParams, options?: WriteOptions): Promise<AttestResult> {
+    return submitAttestation(withWriteOptions(this.ctx, options), params, ZeroHash);
   }
 
   /**
@@ -209,24 +216,29 @@ export class AttestationModule {
    * this method again; retry only `revokeAttestation(refUID)` (README: "Correcting a previous
    * attestation").
    */
-  async overwriteAttestation(params: OverwriteAttestParams): Promise<AttestResult> {
-    await validateOverwriteParams(this.ctx, params);
+  async overwriteAttestation(
+    params: OverwriteAttestParams,
+    options?: WriteOptions,
+  ): Promise<AttestResult> {
+    // Both transactions use the same per-call options (the hook fires once per broadcast).
+    const ctx = withWriteOptions(this.ctx, options);
+    await validateOverwriteParams(ctx, params);
     // Step 1: submit the replacement attestation (refUID triggers the resolver's replacement logic)
-    const result = await submitAttestation(this.ctx, params, params.refUID);
+    const result = await submitAttestation(ctx, params, params.refUID);
     // Step 2: revoke the old attestation on EAS so it shows as revoked on EAS explorer.
     // The resolver's onRevoke now allows revocation of already-replaced attestations.
     let sentHash: string | undefined;
     try {
-      const overrides = await getTxOverrides(this.ctx);
-      const revokeTx = await this.ctx.eas.revoke(
+      const overrides = await getTxOverrides(ctx);
+      const revokeTx = await ctx.eas.revoke(
         {
-          schema: this.ctx.schemaUID,
+          schema: ctx.schemaUID,
           data: { uid: params.refUID, value: 0n },
         },
         overrides,
       );
       sentHash = txHashOf(revokeTx);
-      await waitForReceipt(revokeTx, this.ctx);
+      await waitForReceipt(revokeTx, ctx);
     } catch (error) {
       throw decodeContractError(
         error,
@@ -267,7 +279,11 @@ export class AttestationModule {
    * @throws {ConfigurationError} If `paramsList` is empty or any entry fails validation.
    * @throws {ContractRevertError} If the resolver or EAS contract reverts.
    */
-  async attestBatch(paramsList: AttestParams[]): Promise<BatchAttestResult> {
+  async attestBatch(
+    paramsList: AttestParams[],
+    options?: WriteOptions,
+  ): Promise<BatchAttestResult> {
+    const ctx = withWriteOptions(this.ctx, options);
     if (paramsList.length === 0) {
       throw new ConfigurationError("paramsList must not be empty");
     }
@@ -286,13 +302,13 @@ export class AttestationModule {
 
     let sentHash: string | undefined;
     try {
-      const overrides = await getTxOverrides(this.ctx);
-      const tx = await this.ctx.eas.multiAttest(
-        [{ schema: this.ctx.schemaUID, data: attestationData }],
+      const overrides = await getTxOverrides(ctx);
+      const tx = await ctx.eas.multiAttest(
+        [{ schema: ctx.schemaUID, data: attestationData }],
         overrides,
       );
       sentHash = txHashOf(tx);
-      const receipt = await waitForReceipt<TxReceipt>(tx, this.ctx);
+      const receipt = await waitForReceipt<TxReceipt>(tx, ctx);
 
       const uids = findAllEventLogs(receipt, this.ctx.eas.interface, TOPIC0_ATTESTED).map(
         (p) => p.args.uid as string,
@@ -317,7 +333,8 @@ export class AttestationModule {
    * @throws {ConfigurationError} If the project has no prior attestation to anchor the period.
    * @throws {ContractRevertError} If the resolver or EAS contract reverts.
    */
-  async attestZeroPeriod(params: ZeroPeriodParams): Promise<AttestResult> {
+  async attestZeroPeriod(params: ZeroPeriodParams, options?: WriteOptions): Promise<AttestResult> {
+    const ctx = withWriteOptions(this.ctx, options);
     if (params.projectId <= 0) {
       throw new ConfigurationError("projectId must be a positive integer");
     }
@@ -332,7 +349,7 @@ export class AttestationModule {
     }
 
     return submitAttestation(
-      this.ctx,
+      ctx,
       {
         projectId: params.projectId,
         readings: [0n],
@@ -408,23 +425,24 @@ export class AttestationModule {
    * @throws {ConfigurationError} If `uid` is missing or zero.
    * @throws {ContractRevertError} If the resolver or EAS contract reverts.
    */
-  async revokeAttestation(uid: string): Promise<TxResult> {
+  async revokeAttestation(uid: string, options?: WriteOptions): Promise<TxResult> {
+    const ctx = withWriteOptions(this.ctx, options);
     if (!uid || uid === ZeroHash) {
       throw new ConfigurationError("uid must be a non-zero bytes32 attestation UID");
     }
 
     let sentHash: string | undefined;
     try {
-      const overrides = await getTxOverrides(this.ctx);
-      const tx = await this.ctx.eas.revoke(
+      const overrides = await getTxOverrides(ctx);
+      const tx = await ctx.eas.revoke(
         {
-          schema: this.ctx.schemaUID,
+          schema: ctx.schemaUID,
           data: { uid, value: 0n },
         },
         overrides,
       );
       sentHash = txHashOf(tx);
-      const receipt = await waitForReceipt<TxReceipt>(tx, this.ctx);
+      const receipt = await waitForReceipt<TxReceipt>(tx, ctx);
       return { txHash: receipt.hash as string };
     } catch (error) {
       throw decodeContractError(

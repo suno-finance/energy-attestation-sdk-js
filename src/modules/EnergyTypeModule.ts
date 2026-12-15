@@ -1,7 +1,7 @@
 import { isAddress } from "ethers";
-import type { SDKContext, TxResult } from "../types.js";
+import type { SDKContext, WriteOptions, TxResult } from "../types.js";
 import { ConfigurationError, decodeContractError } from "../errors.js";
-import { sendTx } from "../utils/transaction.js";
+import { sendTx, withWriteOptions } from "../utils/transaction.js";
 
 export class EnergyTypeModule {
   constructor(private ctx: SDKContext) {}
@@ -16,7 +16,7 @@ export class EnergyTypeModule {
    * @throws {ContractRevertError} If the caller is not the energy type admin, or (registry v2+)
    *   the id is already registered (`EnergyTypeAlreadyRegistered`).
    */
-  async registerEnergyType(id: number, name: string): Promise<TxResult> {
+  async registerEnergyType(id: number, name: string, options?: WriteOptions): Promise<TxResult> {
     if (id === 0) {
       throw new ConfigurationError(
         "Energy type ID 0 is reserved for consumer projects and cannot be registered",
@@ -24,7 +24,7 @@ export class EnergyTypeModule {
     }
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.registerEnergyType(id, name, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -36,10 +36,10 @@ export class EnergyTypeModule {
    * @returns The transaction hash.
    * @throws {ContractRevertError} If the caller is not the energy type admin.
    */
-  async removeEnergyType(id: number): Promise<TxResult> {
+  async removeEnergyType(id: number, options?: WriteOptions): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.removeEnergyType(id, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -59,13 +59,13 @@ export class EnergyTypeModule {
    * @throws {ContractRevertError} If the caller is not the current energy type admin
    *   (`UnauthorizedEnergyTypeAdmin`) or `newAdmin` is the zero address (`ZeroAddress`).
    */
-  async transferEnergyTypeAdmin(newAdmin: string): Promise<TxResult> {
+  async transferEnergyTypeAdmin(newAdmin: string, options?: WriteOptions): Promise<TxResult> {
     if (!isAddress(newAdmin)) {
       throw new ConfigurationError("newAdmin must be a valid Ethereum address");
     }
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.transferEnergyTypeAdmin(newAdmin, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -82,10 +82,10 @@ export class EnergyTypeModule {
    * @throws {ContractRevertError} `UnauthorizedPendingEnergyTypeAdmin` if the signer is not the
    *   pending admin.
    */
-  async acceptEnergyTypeAdmin(): Promise<TxResult> {
+  async acceptEnergyTypeAdmin(options?: WriteOptions): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.acceptEnergyTypeAdmin(overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }

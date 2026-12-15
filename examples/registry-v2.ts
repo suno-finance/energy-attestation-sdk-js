@@ -85,10 +85,17 @@ async function main(): Promise<void> {
   if (projectIdEnv && targetWatcherEnv && targetOwnerKey) {
     const projectId = BigInt(projectIdEnv);
     const targetOwner = await sdkFor(targetOwnerKey);
-    await newOwner.projects.proposeProjectTransfer(projectId, BigInt(targetWatcherEnv));
+    // A per-call hook (last argument) overrides the SDK-level one, so you know which call sent
+    // the hash; receiptTimeoutMs can be set per call the same way.
+    await newOwner.projects.proposeProjectTransfer(projectId, BigInt(targetWatcherEnv), {
+      onTransactionSent: (txHash) => console.log("proposeProjectTransfer sent", txHash),
+    });
     const pending = await targetOwner.read.getPendingProjectTransfer(projectId);
     console.log("pending transfer:", pending);
-    await targetOwner.projects.acceptProjectTransfer(projectId, pending.toWatcherId);
+    await targetOwner.projects.acceptProjectTransfer(projectId, pending.toWatcherId, {
+      onTransactionSent: (txHash) => console.log("acceptProjectTransfer sent", txHash),
+      receiptTimeoutMs: 300_000,
+    });
     console.log(
       "project watcher is now:",
       (await targetOwner.read.getProject(projectId)).watcherId,

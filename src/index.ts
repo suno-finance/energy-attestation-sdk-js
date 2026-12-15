@@ -24,6 +24,7 @@ export type {
   ProjectContext,
   PendingProjectTransfer,
   TxFeeConfig,
+  WriteOptions,
   ProjectStats,
   WatcherStats,
 } from "./types.js";
