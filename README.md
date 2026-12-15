@@ -1063,7 +1063,7 @@ const sdk = await EnergySDK.fromSigner({
 });
 ```
 
-**What `retryCount` does (exactly).** The default is `0`: no retry. When set, it applies **only** to the writes that go through the SDK's shared sender: every method of `sdk.watchers`, `sdk.projects`, `sdk.attesters` and `sdk.energyTypes`. It does **not** apply to `sdk.attestations` (`attest`, `attestZeroPeriod`, `attestBatch`, `overwriteAttestation`, `revokeAttestation`), which send once. A retry covers the whole attempt (fee lookup, send and waiting for the receipt) and happens for every failure that carries no revert `data`: connection errors, timeouts, rate limits, but also a failure while _waiting_ for a receipt, after the transaction was already broadcast. So a retry **can broadcast the same call a second time** even though the first was mined; for a non-idempotent call such as `createWatcher` or `createProject` that can create a duplicate. A deterministic contract revert (it carries `data`) is never retried. Leave `retryCount` at `0` unless the call is safe to repeat. `TransactionError` carries only `originalError` (the raw ethers error, which may include the transaction or receipt but is not guaranteed to): there is no transaction hash on the SDK error. After a timeout, check the effect on-chain instead (for an attestation, `sdk.read.getAttestedPeriodUID(projectId, fromTimestamp, toTimestamp)` is non-zero once it was recorded). The SDK waits for the ethers default of **1 confirmation** and has no option to change it.
+**What `retryCount` does (exactly).** The default is `0`: no retry. When set, it applies **only** to the writes that go through the SDK's shared sender: every method of `sdk.watchers`, `sdk.projects`, `sdk.attesters` and `sdk.energyTypes`. It does **not** apply to `sdk.attestations` (`attest`, `attestZeroPeriod`, `attestBatch`, `overwriteAttestation`, `revokeAttestation`), which send once. A retry covers the whole attempt (fee lookup, send and waiting for the receipt) and happens for every failure that carries no revert `data`: connection errors, timeouts, rate limits, but also a failure while _waiting_ for a receipt, after the transaction was already broadcast. So a retry **can broadcast the same call a second time** even though the first was mined; for a non-idempotent call such as `createWatcher` or `createProject` that can create a duplicate. A deterministic contract revert (it carries `data`) is never retried. Leave `retryCount` at `0` unless the call is safe to repeat. `TransactionError` carries `originalError` (the raw ethers error) and, **when a transaction was actually broadcast before the failure**, `txHash` (a string; `undefined` when nothing was sent, for example a connection refused before sending). After a timeout look the hash up (`await provider.getTransactionReceipt(error.txHash)`, or an explorer) to learn whether it was mined. With `retryCount > 0` it is the hash of the **last** attempt only, so an earlier attempt that was broadcast is not reported; this is one more reason to keep `retryCount` at `0` for non-idempotent calls. For an attestation you can also check the effect itself: `sdk.read.getAttestedPeriodUID(projectId, fromTimestamp, toTimestamp)` is non-zero once it was recorded. The SDK waits for the ethers default of **1 confirmation** and has no option to change it.
 
 ### `EnergyQueryConfig`
 
@@ -1495,10 +1495,10 @@ interface WatcherStats {
 
 #### Paging limits and casing
 
-- **Paged calls** (`getWatchers`, `getProjects`, `getAttestations`, `getActiveAttestations`): `first` defaults to `100`, `skip` to `0`. They ask the subgraph for `first + 1` rows to compute `hasMore`, and The Graph rejects a request for more than 1000 rows, so the **largest usable `first` is 999** (the SDK does not validate or clamp it). `skip` is capped at 5000 by The Graph. To read everything use the `iterate*` helpers instead of one large page.
+- **Paged calls** (`getWatchers`, `getProjects`, `getAttestations`, `getActiveAttestations` and the `iterate*` helpers built on them): `first` defaults to `100`, `skip` to `0`. They ask the subgraph for `first + 1` rows to compute `hasMore`, and The Graph serves at most 1000 rows per request, so the **largest `first` is 999**: a larger value (or a negative or non-integer one) throws `ConfigurationError` before any request is sent. `skip` is capped at 5000 by The Graph. To read everything use the `iterate*` helpers instead of one large page.
 - **`getDailySnapshots`** returns a bare array of at most `first` rows (default **365**, no `hasMore`): a longer window is silently cut. Use `iterateDailySnapshots` (same `first` default as page size; at most 999).
 - **`getProjectAttesters` / `getWatcherAttesters`** return bare arrays with `first` default `100` and `skip`; there is no `hasMore`, page with `skip` until a page is shorter than `first`.
-- **Fixed limits inside single calls:** `getEnergyTypes()` asks for the first **50** energy types ordered by id (the registry allows ids up to 255); `getWatcher(id)` embeds at most 100 projects and 100 watcher attesters (use `getProjects({ watcherId })` and `getWatcherAttesters` for the full lists) and its `ownershipHistory`, like `getWatcherOwnershipHistory`, has no explicit limit, so The Graph's default (100) applies; `getWatcherSuspension` returns at most 100 episodes and sets `suspensionsTruncated`.
+- **Fixed limits inside single calls:** `getEnergyTypes()` asks for up to **255** energy types ordered by id (the registry's maximum, so it never truncates); `getWatcher(id)` embeds at most 100 projects and 100 watcher attesters (use `getProjects({ watcherId })` and `getWatcherAttesters` for the full lists) and its `ownershipHistory`, like `getWatcherOwnershipHistory`, has no explicit limit, so The Graph's default (100) applies; `getWatcherSuspension` returns at most 100 episodes and sets `suspensionsTruncated`.
 - **Timeout:** every request has a fixed 30 s timeout; it is not configurable.
 - **Casing and formats.** `getWatchers({ owner })` and `getAttestations({ attester })` lower-case the address for you. Everything else is sent as given, in particular `getAttestation(uid)`: the subgraph's ids are lowercase hex (as in every result), so pass a lowercase UID (`uid.toLowerCase()`). Addresses **returned** by `EnergyQuery` are the subgraph's lowercase hex; addresses returned by on-chain reads (`sdk.read`, `getOwner`, `getPendingWatcherOwner`...) are checksummed by ethers.
 - `getWatchers({ suspended: true })` selects the suspension fields itself (it implies `includeSuspension`), so `includeSuspension: false` has no effect when `suspended` is given.
@@ -1511,9 +1511,9 @@ interface WatcherStats {
 
 #### Energy Types
 
-| Method             | Returns                | Description                                                                               |
-| ------------------ | ---------------------- | ----------------------------------------------------------------------------------------- |
-| `getEnergyTypes()` | `SubgraphEnergyType[]` | Registered energy types with totals (first 50 by id, see [Paging limits](#paging-limits)) |
+| Method             | Returns                | Description                                         |
+| ------------------ | ---------------------- | --------------------------------------------------- |
+| `getEnergyTypes()` | `SubgraphEnergyType[]` | All registered energy types with totals (ids 1-255) |
 
 #### Watchers
 
@@ -1931,11 +1931,11 @@ For the registry v2 reasons that need more than their name to act on (`WatcherIs
 
 ### Error types
 
-| Error                 | When                                                               |
-| --------------------- | ------------------------------------------------------------------ |
-| `ConfigurationError`  | Invalid SDK config or method params (caught **before** sending tx) |
-| `ContractRevertError` | On-chain revert with decoded error name, args, and source contract |
-| `TransactionError`    | Transaction failure without decodable revert data                  |
+| Error                 | When                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------- |
+| `ConfigurationError`  | Invalid SDK config or method params (caught **before** sending tx)                           |
+| `ContractRevertError` | On-chain revert with decoded error name, args, and source contract                           |
+| `TransactionError`    | Transaction failure without decodable revert data (has `txHash` when a transaction was sent) |
 
 All three extend `EnergySDKError`. `ContractRevertError` has `errorName: string` (a `ContractErrorCode` value, or `"UnknownError"` when the data matches neither ABI), `errorArgs: Record<string, unknown>` (bigints already converted to decimal strings), `rawData: string`, `source: "resolver" | "registry" | "unknown"` (the first ABI that matched the selector, not proof of which contract reverted), `matchedSources` (`[source]` on errors thrown by write methods; only `decodeRevertData` lists every ABI that matched) and `description: string | undefined`. `errorName` is `"Error"` or `"Panic"` only from `decodeRevertData`; write methods report those two as `"UnknownError"`. `TransactionError` has `originalError: unknown` (the error ethers raised) and its message. Query failures from `EnergyQuery` are plain `Error`s, see [Errors from `EnergyQuery`](#errors-from-energyquery).
 
