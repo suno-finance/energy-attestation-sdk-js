@@ -62,11 +62,10 @@ export async function sendTx(
     if (attempt > 0) {
       await new Promise((resolve) => setTimeout(resolve, baseDelayMs * 2 ** (attempt - 1)));
     }
-    sentHash = undefined;
     try {
       const overrides = await getTxOverrides(ctx);
       const tx = await call(overrides);
-      sentHash = typeof tx.hash === "string" ? tx.hash : undefined;
+      if (typeof tx.hash === "string" && tx.hash !== "") sentHash = tx.hash;
       return (await tx.wait()) as TxReceipt;
     } catch (error) {
       // Don't retry deterministic contract reverts (they have encoded error data).

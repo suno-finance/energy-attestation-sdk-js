@@ -164,13 +164,14 @@ const MAX_ROWS_PER_REQUEST = 1000;
 /**
  * Paged methods ask the subgraph for `first + 1` rows (to compute `hasMore`), so the largest
  * `first` they accept is 999; methods that ask for exactly `first` accept up to 1000.
- * @throws {ConfigurationError} If `first` is not an integer in 0..max.
+ * @throws {ConfigurationError} If `first` is not an integer in min..max. Single-page getters accept 0
+ * (an empty page); `iterate*` helpers require at least 1 (a page size of 0 would never advance).
  */
-function assertPageSize(first: number, method: string, extraRow = true): void {
+function assertPageSize(first: number, method: string, extraRow = true, min = 0): void {
   const max = extraRow ? MAX_ROWS_PER_REQUEST - 1 : MAX_ROWS_PER_REQUEST;
-  if (!Number.isInteger(first) || first < 0 || first > max) {
+  if (!Number.isInteger(first) || first < min || first > max) {
     throw new ConfigurationError(
-      `${method}: first must be an integer between 0 and ${max} (The Graph serves at most ${MAX_ROWS_PER_REQUEST} rows per request${extraRow ? ", and the SDK asks for one extra row to compute hasMore" : ""}), got ${String(first)}`,
+      `${method}: first must be an integer between ${min} and ${max} (The Graph serves at most ${MAX_ROWS_PER_REQUEST} rows per request${extraRow ? ", and the SDK asks for one extra row to compute hasMore" : ""}), got ${String(first)}`,
     );
   }
 }
@@ -423,11 +424,15 @@ export class EnergyQuery {
   // Energy types
   // ---------------------------------------------------------------------------
 
-  /** Returns all registered energy types (ids 1-255, so `first: 255` can never truncate). */
+  /**
+   * Returns every energy type entity the subgraph knows (ids 0-255, hence `first: 256`, which can
+   * never truncate), sorted by numeric id. Despite the name it also returns types that were
+   * removed: check `registered` (removed types stay with `registered: false` and keep their totals).
+   */
   async getEnergyTypes(): Promise<SubgraphEnergyType[]> {
     const data = await this.query<{ energyTypes: SubgraphEnergyType[] }>(`
       {
-        energyTypes(first: 255, orderBy: id, orderDirection: asc) {
+        energyTypes(first: 256, orderBy: id, orderDirection: asc) {
           id
           name
           registered
@@ -435,7 +440,8 @@ export class EnergyQuery {
         }
       }
     `);
-    return data.energyTypes;
+    // The subgraph orders `id` as a string ("1", "10", "11", ..., "2"): sort numerically instead.
+    return [...data.energyTypes].sort((a, b) => Number(a.id) - Number(b.id) || 0);
   }
 
   // ---------------------------------------------------------------------------
@@ -546,6 +552,7 @@ export class EnergyQuery {
     filters: Omit<WatcherFilters, "skip"> = {},
   ): AsyncGenerator<SubgraphWatcher> {
     const first = filters.first ?? 100;
+    assertPageSize(first, "iterateWatchers", true, 1);
     let skip = 0;
     while (true) {
       const result = await this.getWatchers({ ...filters, first, skip });
@@ -723,6 +730,7 @@ export class EnergyQuery {
     filters: Omit<ProjectFilters, "skip"> = {},
   ): AsyncGenerator<SubgraphProject> {
     const first = filters.first ?? 100;
+    assertPageSize(first, "iterateProjects", true, 1);
     let skip = 0;
     while (true) {
       const result = await this.getProjects({ ...filters, first, skip });
@@ -853,6 +861,7 @@ export class EnergyQuery {
     filters: Omit<AttestationFilters, "skip"> = {},
   ): AsyncGenerator<SubgraphEnergyAttestation> {
     const first = filters.first ?? 100;
+    assertPageSize(first, "iterateAttestations", true, 1);
     let skip = 0;
     while (true) {
       const result = await this.getAttestations({ ...filters, first, skip });
@@ -911,6 +920,7 @@ export class EnergyQuery {
     block?: number,
   ): AsyncGenerator<SubgraphEnergyAttestation> {
     const first = filters.first ?? 100;
+    assertPageSize(first, "iterateActiveAttestations", true, 1);
     const defaultOrder =
       (filters.orderBy === undefined || filters.orderBy === "fromTimestamp") &&
       (filters.orderDirection === undefined || filters.orderDirection === "asc");
@@ -1267,7 +1277,7 @@ export class EnergyQuery {
     filters: Omit<DailySnapshotFilters, "skip">,
   ): AsyncGenerator<SubgraphDailySnapshot> {
     const first = filters.first ?? 365;
-    assertPageSize(first, "iterateDailySnapshots");
+    assertPageSize(first, "iterateDailySnapshots", true, 1);
     let skip = 0;
     while (true) {
       const items = await this.getDailySnapshots({ ...filters, first: first + 1, skip });

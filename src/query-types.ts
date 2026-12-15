@@ -252,7 +252,11 @@ export interface SubgraphWatcherSuspension {
 // ---------------------------------------------------------------------------
 
 export interface WatcherFilters {
-  /** Max results to return. Default: 100. Max: 1000. */
+  /**
+   * Page size. Default: 100. Max: 999 (the SDK requests `first + 1` rows to compute `hasMore` and
+   * The Graph serves at most 1000 per request); larger values throw `ConfigurationError`. `0` is
+   * allowed by `getWatchers` (empty page); `iterateWatchers` needs at least 1.
+   */
   first?: number;
   /** Results to skip for pagination. Default: 0. */
   skip?: number;
@@ -276,6 +280,7 @@ export interface WatcherFilters {
 }
 
 export interface ProjectFilters {
+  /** Page size. Default: 100. Max: 999, at least 1 for `iterateProjects` (see `WatcherFilters.first`). */
   first?: number;
   skip?: number;
   /**
@@ -298,6 +303,10 @@ export interface ProjectFilters {
 }
 
 export interface AttestationFilters {
+  /**
+   * Page size. Default: 100. Max: 999, at least 1 for `iterateAttestations` and
+   * `iterateActiveAttestations` (see `WatcherFilters.first`).
+   */
   first?: number;
   skip?: number;
   orderBy?: "fromTimestamp" | "blockTimestamp" | "energyWh";
@@ -343,13 +352,17 @@ export interface DailySnapshotFilters {
   dateFrom?: string;
   /** End date in YYYY-MM-DD format (inclusive) */
   dateTo?: string;
-  /** Max results. Default: 365. */
+  /**
+   * Max rows. Default: 365. `getDailySnapshots` sends it as is (max 1000, no `hasMore`: a longer
+   * window is cut); `iterateDailySnapshots` requests `first + 1` (1 to 999).
+   */
   first?: number;
   skip?: number;
   orderDirection?: "asc" | "desc";
 }
 
 export interface AttesterFilters {
+  /** Max rows. Default: 100, max 1000 (sent as is, no `hasMore`). */
   first?: number;
   skip?: number;
   /** Filter by active status */

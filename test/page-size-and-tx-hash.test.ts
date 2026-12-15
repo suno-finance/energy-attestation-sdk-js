@@ -77,7 +77,7 @@ describe("page size validation", () => {
     const fetch = fetchReturning(EMPTY);
     vi.stubGlobal("fetch", fetch);
     await expect(call(1000)).rejects.toThrow(ConfigurationError);
-    await expect(call(1000)).rejects.toThrow(/between 0 and 999/);
+    await expect(call(1000)).rejects.toThrow(/between [01] and 999/);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -97,6 +97,21 @@ describe("page size validation", () => {
     await expect(query().getProjects({ first: -1 })).rejects.toThrow(ConfigurationError);
   });
 
+  it.each(paged.filter(([name]) => name.startsWith("iterate")))(
+    "%s rejects first = 0 (it would never advance)",
+    async (_name, call) => {
+      const fetch = fetchReturning(EMPTY);
+      vi.stubGlobal("fetch", fetch);
+      await expect(call(0)).rejects.toThrow(/between 1 and 999/);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("single-page getters still accept first = 0 (an empty page)", async () => {
+    vi.stubGlobal("fetch", fetchReturning(EMPTY));
+    await expect(query().getWatchers({ first: 0 })).resolves.toEqual({ items: [], hasMore: false });
+  });
+
   it("methods that ask for exactly `first` accept 1000 and reject 1001", async () => {
     const fetch = fetchReturning(EMPTY);
     vi.stubGlobal("fetch", fetch);
@@ -111,12 +126,21 @@ describe("page size validation", () => {
     await expect(q.getWatcherAttesters("1", { first: 1001 })).rejects.toThrow(ConfigurationError);
   });
 
-  it("getEnergyTypes asks for 255 rows (ids 1-255)", async () => {
+  it("getEnergyTypes asks for 256 rows (ids 0-255)", async () => {
     const fetch = fetchReturning({ energyTypes: [] });
     vi.stubGlobal("fetch", fetch);
     await query().getEnergyTypes();
     const sent = JSON.parse(fetch.mock.calls[0][1].body as string) as { query: string };
-    expect(sent.query).toContain("energyTypes(first: 255,");
+    expect(sent.query).toContain("energyTypes(first: 256,");
+  });
+});
+
+describe("getEnergyTypes ordering", () => {
+  it("sorts numerically, not as strings", async () => {
+    const mk = (id: string) => ({ id, name: id, registered: true, totalGeneratedWh: "0" });
+    vi.stubGlobal("fetch", fetchReturning({ energyTypes: ["1", "10", "11", "2", "9"].map(mk) }));
+    const ids = (await query().getEnergyTypes()).map((t) => t.id);
+    expect(ids).toEqual(["1", "2", "9", "10", "11"]);
   });
 });
 
@@ -142,7 +166,7 @@ describe("TransactionError.txHash", () => {
     expect((err as TransactionError).txHash).toBeUndefined();
   });
 
-  it("sendTx reports the hash of the last attempt after retries", async () => {
+  it("sendTx keeps the hash of an earlier attempt when a later attempt fails before sending", async () => {
     const ctx = createMockContext({
       tx: { minPriorityFeeGwei: 25, maxFeeMultiplier: 2, retryCount: 1, retryDelayMs: 0 },
     });
@@ -151,7 +175,19 @@ describe("TransactionError.txHash", () => {
       .mockResolvedValueOnce({ hash: "0x1", wait: () => Promise.reject(new Error("t1")) })
       .mockRejectedValueOnce(new Error("second attempt never sent"));
     const err = await sendTx(call, ctx).catch((e) => e);
-    expect((err as TransactionError).txHash).toBeUndefined();
+    expect((err as TransactionError).txHash).toBe("0x1");
+  });
+
+  it("sendTx reports the newest hash when several attempts were broadcast", async () => {
+    const ctx = createMockContext({
+      tx: { minPriorityFeeGwei: 25, maxFeeMultiplier: 2, retryCount: 1, retryDelayMs: 0 },
+    });
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ hash: "0x1", wait: () => Promise.reject(new Error("t1")) })
+      .mockResolvedValueOnce({ hash: "0x2", wait: () => Promise.reject(new Error("t2")) });
+    const err = await sendTx(call, ctx).catch((e) => e);
+    expect((err as TransactionError).txHash).toBe("0x2");
   });
 
   it("attest, attestBatch and revokeAttestation carry the hash of a sent transaction", async () => {

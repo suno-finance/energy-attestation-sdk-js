@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ZeroAddress, ZeroHash, AbiCoder } from "ethers";
 import { AttestationModule } from "../../src/modules/AttestationModule.js";
 import {
@@ -11,7 +11,7 @@ import {
   encodeResolverError,
   mockSuccessfulTx,
 } from "../helpers/mocks.js";
-import { ConfigurationError, ContractRevertError } from "../../src/errors.js";
+import { ConfigurationError, ContractRevertError, TransactionError } from "../../src/errors.js";
 import { Interval } from "../../src/types.js";
 import type { AttestParams } from "../../src/types.js";
 import { encodeAttestationData } from "../../src/encoding.js";
@@ -465,6 +465,23 @@ describe("AttestationModule", () => {
         expect.objectContaining({ data: expect.objectContaining({ uid: refUID }) }),
         expect.anything(),
       );
+    });
+
+    it("a failure while waiting for the revoke receipt carries the revoke txHash", async () => {
+      const ctx = createMockContext();
+      mockOriginalAttestation(ctx);
+      getMock(ctx.eas, "attest").mockResolvedValue(createMockTx(createMockAttestReceipt()));
+      getMock(ctx.eas, "revoke").mockResolvedValue({
+        hash: "0x" + "cd".repeat(32),
+        wait: vi.fn().mockRejectedValue(new Error("timeout")),
+      });
+
+      const err = await new AttestationModule(ctx)
+        .overwriteAttestation({ ...VALID_PARAMS, refUID })
+        .catch((e) => e);
+
+      expect(err).toBeInstanceOf(TransactionError);
+      expect((err as TransactionError).txHash).toBe("0x" + "cd".repeat(32));
     });
 
     it("accepts same period with corrected reading values", async () => {

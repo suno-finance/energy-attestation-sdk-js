@@ -174,10 +174,12 @@ export class ContractRevertError extends EnergySDKError {
 
 export class TransactionError extends EnergySDKError {
   /**
-   * Hash of the transaction, set only when a transaction was actually broadcast before the failure
-   * (for example a timeout or dropped connection while waiting for the receipt). Look it up on a
-   * block explorer or with `provider.getTransactionReceipt(txHash)` to learn whether it was mined.
-   * `undefined` when the failure happened before sending (nothing was broadcast).
+   * The last transaction hash the SDK received from the node for this call (for example when a
+   * timeout or dropped connection hit while waiting for the receipt). Look it up on a block
+   * explorer or with `provider.getTransactionReceipt(txHash)` to learn whether it was mined.
+   * `undefined` means the SDK never received a hash; it does NOT prove that nothing was
+   * broadcast (for example the response to `eth_sendRawTransaction` may have been lost).
+   * With retries, an earlier attempt's hash is kept if a later attempt fails before sending.
    */
   public readonly txHash?: string;
 
