@@ -286,3 +286,16 @@ describe("decodeRevertData (raw revert data, e.g. from a Safe simulation)", () =
     },
   );
 });
+
+describe("EAS AccessDenied on a revoke by another wallet", () => {
+  it("decodes as AccessDenied from the resolver ABI (same selector as EAS), not UnknownError", () => {
+    const err = decodeContractError(
+      { data: encodeResolverError("AccessDenied", []) },
+      registryInterface,
+      resolverInterface,
+    );
+    expect(err).toBeInstanceOf(ContractRevertError);
+    expect((err as ContractRevertError).errorName).toBe("AccessDenied");
+    expect((err as ContractRevertError).source).toBe("resolver");
+  });
+});

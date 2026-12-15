@@ -63,6 +63,8 @@ async function main(): Promise<void> {
 
   // Event decoding: fetch the receipt yourself (provider.getTransactionReceipt) and decode its logs.
   const receipt = await newOwner.provider.getTransactionReceipt(accepted.txHash);
+  // Use the registry address you actually configured: `getNetworkConfig` returns only the built-in
+  // one, so a `registryAddress` override would need to be used here instead.
   const registryAddress = getNetworkConfig(newOwner.network).registry;
   for (const log of receipt?.logs ?? []) {
     // decodeRegistryEvent does not check the emitter: keep only logs of the registry proxy.

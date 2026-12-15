@@ -201,7 +201,7 @@ export class AttestationModule {
    * This is two transactions. If the second one (the EAS revoke of the old UID) fails, the
    * replacement is already final on-chain but the thrown error does NOT carry its uid or hash
    * (its `txHash`, if any, is the revoke's; a failure of the first transaction carries the
-   * replacement's hash instead, and nothing in the error names the stage: check
+   * replacement's hash instead, if one was received, and nothing in the error names the stage: check
    * `sdk.read.getReplacementUID(refUID)`, non-zero = the replacement is final). Another wallet than the
    * original attester can replace, but EAS lets only the original attester revoke, so the revoke
    * step then fails with an EAS error and the replacement stands. Find the replacement with
