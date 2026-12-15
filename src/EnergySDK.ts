@@ -33,6 +33,9 @@ interface ResolvedAddresses {
   easAddress: string;
 }
 
+/** Largest delay `setTimeout` honours (2^31 - 1 ms, about 24.8 days); larger values fire at once. */
+const MAX_RECEIPT_TIMEOUT_MS = 2_147_483_647;
+
 const DEFAULT_TX_POLICY: ResolvedTxConfig = {
   // Celo validators often reject low tips from generic wallet defaults.
   minPriorityFeeGwei: 25,
@@ -95,9 +98,15 @@ function buildContext(
   }
   if (
     txOverrides?.receiptTimeoutMs !== undefined &&
-    !(Number.isSafeInteger(txOverrides.receiptTimeoutMs) && txOverrides.receiptTimeoutMs > 0)
+    !(
+      Number.isSafeInteger(txOverrides.receiptTimeoutMs) &&
+      txOverrides.receiptTimeoutMs > 0 &&
+      txOverrides.receiptTimeoutMs <= MAX_RECEIPT_TIMEOUT_MS
+    )
   ) {
-    throw new ConfigurationError("tx.receiptTimeoutMs must be a positive integer (milliseconds)");
+    throw new ConfigurationError(
+      `tx.receiptTimeoutMs must be an integer between 1 and ${MAX_RECEIPT_TIMEOUT_MS} (milliseconds)`,
+    );
   }
   if (
     txOverrides?.onTransactionSent !== undefined &&

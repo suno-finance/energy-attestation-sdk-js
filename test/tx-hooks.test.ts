@@ -151,9 +151,58 @@ describe("receiptTimeoutMs", () => {
   });
 });
 
+describe("receiptTimeoutMs edge cases", () => {
+  it("accepts the setTimeout maximum, 2147483647", async () => {
+    const key = Wallet.createRandom().privateKey;
+    const sdk = await EnergySDK.fromPrivateKey({
+      privateKey: key,
+      network: Network.AMOY,
+      rpcUrl: "http://127.0.0.1:1",
+      tx: { receiptTimeoutMs: 2_147_483_647 },
+    }).catch((e: unknown) => e);
+    expect(sdk).not.toBeInstanceOf(ConfigurationError);
+  });
+
+  it("a wait() that throws synchronously rejects the call and leaves no timer behind", async () => {
+    vi.useFakeTimers();
+    const syncError = new Error("sync wait failure");
+    const err = await waitForReceipt(
+      {
+        hash: HASH,
+        wait: () => {
+          throw syncError;
+        },
+      },
+      ctxWith({ receiptTimeoutMs: 1000 }),
+    ).catch((e: unknown) => e);
+    expect(err).toBe(syncError);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a timeout on a retry attempt without a hash reports the earlier attempt's hash", async () => {
+    vi.useFakeTimers();
+    let attempt = 0;
+    const call = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return { hash: HASH, wait: vi.fn().mockRejectedValue(new Error("connection reset")) };
+      }
+      return { wait: never };
+    });
+    const p = sendTx(call, ctxWith({ receiptTimeoutMs: 1000, retryCount: 1 })).catch(
+      (e: unknown) => e,
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    const err = await p;
+    expect(err).toBeInstanceOf(ReceiptTimeoutError);
+    expect((err as TransactionError).txHash).toBe(HASH);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("config validation", () => {
   const key = Wallet.createRandom().privateKey;
-  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648])(
     "rejects receiptTimeoutMs %s",
     async (receiptTimeoutMs) => {
       await expect(

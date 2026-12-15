@@ -78,17 +78,20 @@ export async function waitForReceipt<R>(tx: SentTx<R>, ctx: SDKContext): Promise
   if (timeoutMs === undefined) return tx.wait();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ReceiptTimeoutError(hash, timeoutMs)), timeoutMs);
-  });
-  // Passing the timeout to ethers as well lets it stop polling for the receipt.
-  const wait = tx.wait(undefined, timeoutMs).catch((error: unknown) => {
-    if ((error as { code?: unknown } | null)?.code === "TIMEOUT") {
-      throw new ReceiptTimeoutError(hash, timeoutMs, error);
-    }
-    throw error;
-  });
   try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ReceiptTimeoutError(hash, timeoutMs)), timeoutMs);
+    });
+    // Called inside a promise chain so a synchronous throw from `wait` still ends in `finally`.
+    // Passing the timeout to ethers as well lets it stop polling for the receipt.
+    const wait = Promise.resolve()
+      .then(() => tx.wait(undefined, timeoutMs))
+      .catch((error: unknown) => {
+        if ((error as { code?: unknown } | null)?.code === "TIMEOUT") {
+          throw new ReceiptTimeoutError(hash, timeoutMs, error);
+        }
+        throw error;
+      });
     return await Promise.race([wait, timeout]);
   } finally {
     clearTimeout(timer);
@@ -121,8 +124,14 @@ export async function sendTx(
       sentHash = txHashOf(tx) ?? sentHash;
       return await waitForReceipt(tx, ctx);
     } catch (error) {
-      // Never retry a receipt timeout: the transaction may still be mined.
-      if (error instanceof ReceiptTimeoutError) throw error;
+      // Never retry a receipt timeout: the transaction may still be mined. If this attempt's
+      // response carried no hash, report the hash an earlier attempt received.
+      if (error instanceof ReceiptTimeoutError) {
+        if (error.txHash === undefined && sentHash !== undefined) {
+          throw new ReceiptTimeoutError(sentHash, error.timeoutMs, error.originalError);
+        }
+        throw error;
+      }
       // Don't retry deterministic contract reverts (they have encoded error data).
       if (error != null && typeof error === "object" && "data" in error) {
         throw decodeContractError(error, ctx.registryInterface, ctx.resolverInterface, sentHash);

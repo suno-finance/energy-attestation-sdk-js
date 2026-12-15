@@ -220,8 +220,8 @@ export interface TxFeeConfig {
   /**
    * Maximum time in ms to wait for each receipt. When it elapses the write throws a
    * `TransactionError` with the transaction's `txHash`; the transaction may still be mined, so
-   * check it before sending again. A receipt timeout is never retried. Must be a positive
-   * integer. Default: none (wait without limit, as before).
+   * check it before sending again. A receipt timeout is never retried. Must be an integer from
+   * 1 to 2147483647 (2^31 - 1, the `setTimeout` maximum). Default: none (wait without limit).
    */
   receiptTimeoutMs?: number;
 }
