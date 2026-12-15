@@ -359,4 +359,37 @@ describe("per-call options validation", () => {
     const ctx = ctxWith();
     expect(withWriteOptions(ctx, undefined)).toBe(ctx);
   });
+
+  it("createProject validates the options before the energy-type read", async () => {
+    const ctx = ctxWith();
+    getMock(ctx.registry, "isEnergyTypeRegistered").mockResolvedValue(false);
+    await expect(
+      new ProjectModule(ctx).createProject(1, "p", 99, { receiptTimeoutMs: 0 }),
+    ).rejects.toThrow("options.receiptTimeoutMs must be an integer between 1 and 2147483647");
+    expect(getMock(ctx.registry, "isEnergyTypeRegistered")).not.toHaveBeenCalled();
+    expect(getMock(ctx.registry, "registerProject")).not.toHaveBeenCalled();
+    expect(getMock(ctx.provider, "send")).not.toHaveBeenCalled();
+  });
+
+  it.each([null, 42, "x", true])(
+    "options %s (plain JS) throws ConfigurationError, never a TypeError",
+    async (bad) => {
+      const options = bad as unknown as WriteOptions;
+      expect(() => withWriteOptions(ctxWith(), options)).toThrow(
+        new ConfigurationError("options must be an object"),
+      );
+      const ctx = ctxWith();
+      const err = await new ProjectModule(ctx)
+        .proposeProjectTransfer(1, 2, options)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConfigurationError);
+      expect((err as Error).message).toBe("options must be an object");
+      expect(getMock(ctx.registry, "proposeProjectTransfer")).not.toHaveBeenCalled();
+      const attestErr = await new AttestationModule(ctx)
+        .attest(PARAMS, options)
+        .catch((e: unknown) => e);
+      expect(attestErr).toBeInstanceOf(ConfigurationError);
+      expect(getMock(ctx.eas, "attest")).not.toHaveBeenCalled();
+    },
+  );
 });

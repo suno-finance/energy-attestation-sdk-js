@@ -24,6 +24,8 @@ export class ProjectModule {
     energyType: EnergyType | number,
     options?: WriteOptions,
   ): Promise<CreateProjectResult> {
+    // Validate the options before any RPC read.
+    const ctx = withWriteOptions(this.ctx, options);
     // energyType 0 (consumer) is always valid — the contract allows it without registration.
     const isRegistered =
       energyType === 0 || (await this.ctx.registry.isEnergyTypeRegistered(energyType));
@@ -33,7 +35,7 @@ export class ProjectModule {
 
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.registerProject(watcherId, name, energyType, overrides),
-      withWriteOptions(this.ctx, options),
+      ctx,
     );
 
     const parsed = findEventLog(receipt, this.ctx.registryInterface, TOPIC0_PROJECT_REGISTERED);

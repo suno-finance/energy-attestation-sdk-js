@@ -34,6 +34,10 @@ export function validateTxHooks(hooks: WriteOptions | undefined, label: string):
  */
 export function withWriteOptions(ctx: SDKContext, options: WriteOptions | undefined): SDKContext {
   if (options === undefined) return ctx;
+  // Plain JS callers can pass anything: reject non-objects (null included) with a typed error.
+  if (options === null || typeof options !== "object") {
+    throw new ConfigurationError("options must be an object");
+  }
   validateTxHooks(options, "options");
   return {
     ...ctx,
