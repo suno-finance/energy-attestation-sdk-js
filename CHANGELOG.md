@@ -7,20 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.4.0] - Unreleased
+## [1.3.0] - Unreleased
 
-First release with **EnergyRegistry v2** support (the registry upgrade behind the unchanged proxy addresses). **1.4.0 is not published yet: the latest version on npm is 1.2.0, and 1.3.0 was never published** (npm stops at 1.2.0), so everything developed under that number ships here. This changelog therefore lists every change **relative to 1.2.0**; the `[1.3.0]` heading below only points back here.
+First release with **EnergyRegistry v2** support (the registry upgrade behind the unchanged proxy addresses). **1.3.0 is not published yet: the latest version on npm is 1.2.0.** This section lists every change **relative to 1.2.0**, including the work developed before the registry v2 support (see "Also in this release" below).
 
 ### Upgrading from 1.2.0: what can break
 
 Everything that worked in 1.2.0 still works against a v1 registry, with these exceptions and behavior changes:
 
-- **Stricter `EnergyQuery` configuration checks** (from the unpublished 1.3.0): the constructor now throws `ConfigurationError` for `subgraphUrl` with embedded credentials, a non-http(s) absolute scheme, an `apiKey` that would travel over plain `http://` to a public host, or an `apiKey` with whitespace or control characters (details under **Changed**).
+- **Stricter `EnergyQuery` configuration checks**: the constructor now throws `ConfigurationError` for `subgraphUrl` with embedded credentials, a non-http(s) absolute scheme, an `apiKey` that would travel over plain `http://` to a public host, or an `apiKey` with whitespace or control characters (details under **Changed**).
 - **Page-size limit in `EnergyQuery`**: paged methods and `iterate*` helpers now throw `ConfigurationError` for `first` above 999 (and the `iterate*` helpers for `first` below 1, which used to loop forever with `0`). The limit is fixed in the SDK, so it also applies to a self-hosted graph-node with a raised `GRAPH_GRAPHQL_MAX_FIRST`.
 - **Query errors no longer carry the raw transport/provider error as `cause`** (the SDK throws its own error with the key and URL redacted, best effort); a safe `error.code` is kept.
 - **v2 semantics of two existing calls** (signatures unchanged): `transferWatcherOwnership` and `transferEnergyTypeAdmin` only _propose_ on a v2 registry; the proposed address must call the new accept helper. On v1 they still transfer in one step.
 - **Wider union**: `ContractErrorCode` (exported since before 1.2.0) gains 13 entries (the 11 new custom errors plus the standard `Error` and `Panic`), so an exhaustive `switch`/`never` check over it needs the new cases. `IntegrityIssueCode` is new in this release, so it has nothing to migrate from 1.2.0.
-- New helpers that did not exist in 1.2.0 (`aggregateReadingsByDay`, `getDailyEnergy`, `checkProjectIntegrity`, `evaluateProjectIntegrity`, `integrityAlerts`, `UnresolvedAttestation`, the active-attestation helpers) have nothing to migrate from. Note for anyone who consumed the unpublished 1.3.0 from source: `UnresolvedAttestation.energyWh` is `string | null` (handle `null`, which only occurs for input passed without `energyWh`) and its period fields are required.
+- New helpers that did not exist in 1.2.0 (`aggregateReadingsByDay`, `getDailyEnergy`, `checkProjectIntegrity`, `evaluateProjectIntegrity`, `integrityAlerts`, `UnresolvedAttestation`, the active-attestation helpers) have nothing to migrate from. Note for anyone who consumed an earlier pre-release build of 1.3.0 from source: `UnresolvedAttestation.energyWh` is `string | null` (handle `null`, which only occurs for input passed without `energyWh`) and its period fields are required.
 - `checkProjectIntegrity(sdk.read, ...)` on a v1 registry behind a Nethermind-style node ("VM execution error.", data "revert") throws the raw ethers `CALL_EXCEPTION` instead of reporting `watcherSuspended: undefined`; pass a reader without `isWatcherSuspended` (README, "Integrity monitor", item 9).
 
 ### Added
@@ -40,9 +40,9 @@ Everything that worked in 1.2.0 still works against a v1 registry, with these ex
 - **Page-size validation**: `EnergyQuery` paged methods (`getWatchers`, `getProjects`, `getAttestations`, `getActiveAttestations` and the `iterate*` helpers) throw `ConfigurationError` for `first` above 999 (they request `first + 1` rows and The Graph serves at most 1000), instead of failing at the gateway; `getDailySnapshots`, `getProjectAttesters` and `getWatcherAttesters` accept up to 1000. Valid input sends byte-identical queries.
 - **Exported types**: `TxFeeConfig`, `SubgraphWatcherAttesterSummary` and `SubgraphOwnershipTransferSummary`.
 - **Raw revert decoding**: `decodeRevertData(data)` (revert data from a Safe simulation, `eth_call` or a tracer to a typed `ContractRevertError`; also decodes `Error(string)` and `Panic(uint256)`; `ContractRevertError.matchedSources` lists every ABI that matched) and the `ENERGY_ATTESTATION_RESOLVER_ABI` export.
-- README: compatibility matrix (SDK 1.4.0 and registry v2, what works against a v1 proxy), a "Registry v2" usage section, a feature-by-feature fit-check table, a pointer to the core repository's off-chain UID rule for indexers, and a runnable `examples/registry-v2.ts` (type-checked by `npm run typecheck`), and `npm run check:docs`, which type-checks every `typescript` block of the README (also run by `typecheck` and CI) so the documentation cannot drift. The docs now also cover: Subgraph URLs (which networks resolve a default, what a v2-schema deployment needs), the suspension and global-totals rule with a reconciliation recipe, every subgraph entity shape, the integrity monitor (key-less reader, `OnChainTotalsReader`, report shapes, errors, Nethermind handling), id numeric types, the `overwriteAttestation` failure semantics, event and revert decoding.
+- README: compatibility matrix (SDK 1.3.0 and registry v2, what works against a v1 proxy), a "Registry v2" usage section, a feature-by-feature fit-check table, a pointer to the core repository's off-chain UID rule for indexers, and a runnable `examples/registry-v2.ts` (type-checked by `npm run typecheck`), and `npm run check:docs`, which type-checks every `typescript` block of the README (also run by `typecheck` and CI) so the documentation cannot drift. The docs now also cover: Subgraph URLs (which networks resolve a default, what a v2-schema deployment needs), the suspension and global-totals rule with a reconciliation recipe, every subgraph entity shape, the integrity monitor (key-less reader, `OnChainTotalsReader`, report shapes, errors, Nethermind handling), id numeric types, the `overwriteAttestation` failure semantics, event and revert decoding.
 
-#### Also in this release (developed as the unpublished 1.3.0)
+#### Also in this release (developed before the registry v2 support)
 
 - **`getActiveAttestations` / `iterateActiveAttestations`** — attestations with `replaced: false` forced, so totals do not double count replaced periods. Standalone `filterActiveAttestations` / `isActiveAttestation` for lists already in memory.
 - **`aggregateReadingsByDay` and `EnergyQuery.getDailyEnergy`** — aggregate attestation `readings` into calendar days of any IANA time zone (e.g. `America/Bogota`), using reading `i` start = `from + i * (to - from) / n`. Attestations with energy but no readings are reported in `unresolved` instead of being spread uniformly. Helpers `readingStartTimestamp`, `timestampToDate`, `timestampToUtcDate`.
@@ -76,12 +76,6 @@ Everything that worked in 1.2.0 still works against a v1 registry, with these ex
 ### Notes
 
 - Replacement attestations indexed by a subgraph version that did not decode `EnergyReplaced.newReadings` have `readings: []`. Use `checkProjectIntegrity` to detect them; they are fixed once the subgraph is redeployed with the readings mapping. Whether a given current default deployment is such a build is not stated by the core documentation; the README ("Subgraph URLs") says how to detect it.
-
----
-
-## [1.3.0]
-
-Never published. Its changes are part of [1.4.0](#140---unreleased) above.
 
 ---
 

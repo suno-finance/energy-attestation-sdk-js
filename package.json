@@ -1,6 +1,6 @@
 {
   "name": "energy-attestation-sdk",
-  "version": "1.4.0",
+  "version": "1.3.0",
   "description": "TypeScript SDK for the Energy Attestation Service — on-chain energy reporting via EAS",
   "type": "module",
   "main": "./dist/index.cjs",
