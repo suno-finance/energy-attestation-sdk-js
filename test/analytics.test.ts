@@ -8,6 +8,7 @@ import {
   timestampToDate,
   timestampToUtcDate,
   localDayStart,
+  pinnedUnavailableMessage,
   type ReadingsAttestation,
 } from "../src/analytics.js";
 import { ConfigurationError } from "../src/errors.js";
@@ -372,6 +373,21 @@ describe("evaluateProjectIntegrity", () => {
     expect(codes).toContain("ATTESTATION_READINGS_EMPTY");
     expect(codes).toContain("READINGS_TOTAL_MISMATCH");
     expect(codes).not.toContain("ACTIVE_ATTESTATIONS_TOTAL_MISMATCH");
+  });
+
+  it("does not flag an attestation with zero energy and no readings", () => {
+    const r = evaluateProjectIntegrity({
+      project,
+      activeAttestations: [att({ id: "a" }), att({ id: "z", energyWh: "0", readings: [] })],
+      onChain,
+    });
+    expect(r.issues.map((i) => i.code)).not.toContain("ATTESTATION_READINGS_EMPTY");
+    expect(r.ok).toBe(true);
+  });
+
+  it("pinnedUnavailableMessage omits the reason when none is given", () => {
+    expect(pinnedUnavailableMessage()).not.toContain("(");
+    expect(pinnedUnavailableMessage("indexer behind")).toContain("(indexer behind)");
   });
 
   it("flags readings that do not add up to energyWh", () => {

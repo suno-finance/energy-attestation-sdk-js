@@ -1121,8 +1121,8 @@ export class EnergyQuery {
     for (const d of days) totalWh += d.wh;
     const byId = new Map(attestations.map((a) => [a.id, a]));
     const unresolved = result.unresolved.filter((u) => {
-      const a = byId.get(u.id);
-      if (!a) return true;
+      // `unresolved` is derived from `attestations`, so every id is in `byId`.
+      const a = byId.get(u.id) as SubgraphEnergyAttestation;
       return (
         (exactStart === undefined || BigInt(a.toTimestamp) > exactStart) &&
         (exactEnd === undefined || BigInt(a.fromTimestamp) < exactEnd)

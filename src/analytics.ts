@@ -323,7 +323,7 @@ export function aggregateReadingsByDay(
   }
 
   const days = [...byDay.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .sort(([a], [b]) => (a < b ? -1 : 1)) // Map keys are unique: never equal
     .map(([date, wh]) => ({ date, wh }));
   let totalWh = 0n;
   for (const d of days) totalWh += d.wh;

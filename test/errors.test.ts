@@ -5,6 +5,7 @@ import {
   ContractRevertError,
   TransactionError,
   ContractErrorCode,
+  SubgraphSuspensionFieldsMissingError,
   decodeContractError,
 } from "../src/errors.js";
 import { decodeRevertData } from "../src/revertData.js";
@@ -73,6 +74,16 @@ describe("Error classes", () => {
     it("is an instance of EnergySDKError", () => {
       expect(new TransactionError("test", null)).toBeInstanceOf(EnergySDKError);
     });
+  });
+});
+
+describe("SubgraphSuspensionFieldsMissingError", () => {
+  it("attaches the cause only when one is given", () => {
+    const cause = new Error("Type `Watcher` has no field `suspended`");
+    expect(new SubgraphSuspensionFieldsMissingError("missing", { cause }).cause).toBe(cause);
+    const bare = new SubgraphSuspensionFieldsMissingError("missing");
+    expect(bare.name).toBe("SubgraphSuspensionFieldsMissingError");
+    expect("cause" in bare).toBe(false);
   });
 });
 
@@ -277,6 +288,30 @@ describe("decodeRevertData (raw revert data, e.g. from a Safe simulation)", () =
     expect(writeStd).toBeInstanceOf(ContractRevertError);
     expect((writeStd as ContractRevertError).errorName).toBe("UnknownError");
     expect(decodeRevertData(errorData).errorName).toBe("Error");
+  });
+
+  it("keeps non-bigint arguments (addresses) as they are", () => {
+    const owner = "0x0000000000000000000000000000000000000001";
+    const err = decodeRevertData(
+      registryInterface.encodeErrorResult("OwnableUnauthorizedAccount", [owner]),
+    );
+    expect(err.errorArgs).toEqual({ account: owner });
+  });
+
+  it("returns UnknownError when a known selector has truncated arguments", () => {
+    const selector = registryInterface.encodeErrorResult("WatcherIsSuspended", [7n]).slice(0, 10);
+    const err = decodeRevertData(selector);
+    expect(err.errorName).toBe("UnknownError");
+    expect(err.rawData).toBe(selector);
+  });
+
+  it("returns UnknownError when Error(string) / Panic(uint256) bodies are malformed", () => {
+    for (const selector of ["0x08c379a0", "0x4e487b71"]) {
+      const err = decodeRevertData(`${selector}00`);
+      expect(err.errorName).toBe("UnknownError");
+      expect(err.source).toBe("unknown");
+      expect(err.rawData).toBe(`${selector}00`);
+    }
   });
 
   it.each(["0x", "", "0x12", "nothex", "0xzzzzzzzz", "0xdeadbeef0", "0xdeadbee"])(
