@@ -82,4 +82,28 @@ describe("WatcherModule — gas estimation", () => {
       );
     });
   });
+  describe.each([
+    [
+      "estimateAcceptWatcherOwnershipGas",
+      "acceptWatcherOwnership",
+      (m: WatcherModule) => m.estimateAcceptWatcherOwnershipGas(1),
+    ],
+    [
+      "estimateSuspendWatcherGas",
+      "suspendWatcher",
+      (m: WatcherModule) => m.estimateSuspendWatcherGas(1, "audit"),
+    ],
+    [
+      "estimateUnsuspendWatcherGas",
+      "unsuspendWatcher",
+      (m: WatcherModule) => m.estimateUnsuspendWatcherGas(1),
+    ],
+  ])("%s", (_name, fn, call) => {
+    it("decodes a contract revert into ContractRevertError", async () => {
+      const ctx = createMockContext();
+      const data = encodeRegistryError("WatcherNotRegistered", [1]);
+      getMock(ctx.registry, fn).estimateGas.mockRejectedValue({ data });
+      await expect(call(new WatcherModule(ctx))).rejects.toThrow(ContractRevertError);
+    });
+  });
 });

@@ -1,5 +1,9 @@
 export { EnergySDK } from "./EnergySDK.js";
-export { EnergyQuery } from "./EnergyQuery.js";
+export {
+  EnergyQuery,
+  isMissingFunctionRevert,
+  isSubgraphMissingSuspensionFields,
+} from "./EnergyQuery.js";
 
 export type {
   PrivateKeySDKConfig,
@@ -16,6 +20,11 @@ export type {
   CreateProjectResult,
   Watcher,
   Project,
+  AttestationRecord,
+  ProjectContext,
+  PendingProjectTransfer,
+  TxFeeConfig,
+  WriteOptions,
   ProjectStats,
   WatcherStats,
 } from "./types.js";
@@ -27,9 +36,18 @@ export {
   ConfigurationError,
   ContractRevertError,
   TransactionError,
+  ReceiptTimeoutError,
   ContractErrorCode,
+  SubgraphSuspensionFieldsMissingError,
+  describeContractError,
 } from "./errors.js";
 export type { ContractErrorCode as ContractErrorCodeType } from "./errors.js";
+
+export { ENERGY_REGISTRY_ABI } from "./abi/EnergyRegistry.js";
+export { ENERGY_ATTESTATION_RESOLVER_ABI } from "./abi/EnergyAttestationResolver.js";
+export { decodeRevertData } from "./revertData.js";
+export { decodeRegistryEvent } from "./registryEvents.js";
+export type { RawLog, DecodedRegistryEvent, RegistryV2Events } from "./registryEvents.js";
 
 export {
   encodeAttestationData,
@@ -37,6 +55,33 @@ export {
   computeToTimestamp,
   sumReadings,
 } from "./encoding.js";
+
+export {
+  DAILY_SNAPSHOT_TIME_ZONE,
+  isActiveAttestation,
+  filterActiveAttestations,
+  readingStartTimestamp,
+  timestampToUtcDate,
+  timestampToDate,
+  localDayStart,
+  aggregateReadingsByDay,
+  evaluateProjectIntegrity,
+  integrityAlerts,
+} from "./analytics.js";
+export type {
+  ReadingsAttestation,
+  DailyEnergy,
+  UnresolvedReason,
+  UnresolvedAttestation,
+  AggregateReadingsOptions,
+  AggregateReadingsInput,
+  AggregateReadingsResult,
+  OnChainTotalsReader,
+  IntegrityIssueCode,
+  IntegrityIssue,
+  ProjectIntegrityReport,
+  ProjectIntegrityInput,
+} from "./analytics.js";
 
 export { ATTESTATION_SCHEMA, ENERGY_TYPE_NAMES, DEFAULT_ZERO_PERIOD_METHOD } from "./constants.js";
 
@@ -50,12 +95,17 @@ export type {
   SubgraphWatcher,
   SubgraphWatcherDetail,
   SubgraphProjectSummary,
+  SubgraphWatcherAttesterSummary,
+  SubgraphOwnershipTransferSummary,
   SubgraphProject,
+  SubgraphProjectPendingTransfer,
   SubgraphEnergyAttestation,
   SubgraphDailySnapshot,
   SubgraphProjectAttester,
   SubgraphWatcherAttester,
   SubgraphWatcherOwnershipTransfer,
+  SubgraphWatcherSuspensionEpisode,
+  SubgraphWatcherSuspension,
   WatcherFilters,
   ProjectFilters,
   AttestationFilters,

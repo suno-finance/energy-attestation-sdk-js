@@ -1,7 +1,7 @@
-import type { SDKContext, CreateProjectResult, TxResult } from "../types.js";
+import type { SDKContext, WriteOptions, CreateProjectResult, TxResult } from "../types.js";
 import type { EnergyType } from "../types.js";
 import { ConfigurationError, decodeContractError } from "../errors.js";
-import { sendTx } from "../utils/transaction.js";
+import { sendTx, withWriteOptions } from "../utils/transaction.js";
 import { findEventLog } from "../utils/events.js";
 import { TOPIC0_PROJECT_REGISTERED } from "../constants.js";
 
@@ -15,13 +15,17 @@ export class ProjectModule {
    * @param energyType - Energy type enum value or numeric type ID.
    * @returns The assigned project ID and the transaction hash.
    * @throws {ConfigurationError} If the energy type is not registered, or if the event is not found in the receipt.
-   * @throws {ContractRevertError} If the registry contract reverts.
+   * @throws {ContractRevertError} If the registry contract reverts (on registry v2, also
+   *   `WatcherIsSuspended` when the watcher is suspended).
    */
   async createProject(
     watcherId: number | bigint,
     name: string,
     energyType: EnergyType | number,
+    options?: WriteOptions,
   ): Promise<CreateProjectResult> {
+    // Validate the options before any RPC read.
+    const ctx = withWriteOptions(this.ctx, options);
     // energyType 0 (consumer) is always valid — the contract allows it without registration.
     const isRegistered =
       energyType === 0 || (await this.ctx.registry.isEnergyTypeRegistered(energyType));
@@ -31,7 +35,7 @@ export class ProjectModule {
 
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.registerProject(watcherId, name, energyType, overrides),
-      this.ctx,
+      ctx,
     );
 
     const parsed = findEventLog(receipt, this.ctx.registryInterface, TOPIC0_PROJECT_REGISTERED);
@@ -53,28 +57,98 @@ export class ProjectModule {
    * @returns The transaction hash.
    * @throws {ContractRevertError} If the contract reverts (e.g. caller is not the watcher owner).
    */
-  async deregisterProject(projectId: number | bigint): Promise<TxResult> {
+  async deregisterProject(projectId: number | bigint, options?: WriteOptions): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.deregisterProject(projectId, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
 
   /**
-   * Transfers a project to a different watcher.
+   * Step 1 of 2 (registry v2): proposes moving a project to another watcher. Only the owner of
+   * the project's current (source) watcher can call it. Nothing moves yet: the owner of the
+   * target watcher must call {@link ProjectModule.acceptProjectTransfer} from its own signer.
+   * A new proposal overwrites the pending one; read it with `sdk.read.getPendingProjectTransfer`.
+   * Emits `ProjectTransferProposed(projectId, fromWatcherId, toWatcherId, proposer)`.
+   * Against a v1 proxy this function does not exist (revert without data); v1's one-step
+   * `transferProject` is not exposed by this SDK version.
+   *
    * @param projectId - The numeric ID of the project to transfer.
-   * @param toWatcherId - The numeric ID of the destination watcher.
+   * @param toWatcherId - The numeric ID of the target watcher.
    * @returns The transaction hash.
-   * @throws {ContractRevertError} If the contract reverts.
+   * @throws {ContractRevertError} In the order the registry checks them: `ProjectNotRegistered`
+   *   (unknown or deregistered), `UnauthorizedWatcherOwner` (caller is not the source watcher
+   *   owner), `WatcherNotRegistered` (target), `WatcherIsSuspended` (source, then target).
    */
-  async transferProject(
+  async proposeProjectTransfer(
     projectId: number | bigint,
     toWatcherId: number | bigint,
+    options?: WriteOptions,
   ): Promise<TxResult> {
     const receipt = await sendTx(
-      (overrides) => this.ctx.registry.transferProject(projectId, toWatcherId, overrides),
-      this.ctx,
+      (overrides) => this.ctx.registry.proposeProjectTransfer(projectId, toWatcherId, overrides),
+      withWriteOptions(this.ctx, options),
+    );
+    return { txHash: receipt.hash };
+  }
+
+  /**
+   * Step 2 of 2 (registry v2): the owner of the target watcher accepts a pending project
+   * transfer. `expectedToWatcherId` must be the target watcher of the pending proposal (read it
+   * with `sdk.read.getPendingProjectTransfer`); the registry reverts with
+   * `ProposalTargetMismatch` otherwise, so a proposal changed in the meantime is never accepted by
+   * mistake. Moves the project, its totals and its per-project attesters to the target watcher
+   * and clears the proposal. Emits `ProjectTransferred(projectId, fromWatcherId, toWatcherId)`.
+   *
+   * **After accepting, review the project's attesters** (`EnergyQuery.getProjectAttesters`,
+   * `sdk.read.isProjectAttester`, or the `AttesterAdded` events): the proposal does not fix the
+   * attester list, so the source owner can still add per-project attesters between the proposal
+   * and your accept. They come with the project and can attest under your watcher until you
+   * remove them.
+   *
+   * Safe / multisig owner: encode the call and send it to the registry proxy from the Safe:
+   * `new Interface(ENERGY_REGISTRY_ABI).encodeFunctionData("acceptProjectTransfer", [projectId, expectedToWatcherId])`.
+   *
+   * @param projectId - The numeric ID of the project with a pending proposal.
+   * @param expectedToWatcherId - The target watcher you expect the proposal to name (yours).
+   * @returns The transaction hash.
+   * @throws {ContractRevertError} `ProjectNotRegistered`, `NoPendingProjectTransfer`,
+   *   `ProposalTargetMismatch` (the pending target is not `expectedToWatcherId`),
+   *   `UnauthorizedWatcherOwner` (caller is not the target watcher owner), `StaleProjectTransfer`
+   *   (the project left the proposal's source watcher, or that watcher's owner is no longer the
+   *   proposer), `WatcherIsSuspended` (source, then target), in that order.
+   */
+  async acceptProjectTransfer(
+    projectId: number | bigint,
+    expectedToWatcherId: number | bigint,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
+    const receipt = await sendTx(
+      (overrides) =>
+        this.ctx.registry.acceptProjectTransfer(projectId, expectedToWatcherId, overrides),
+      withWriteOptions(this.ctx, options),
+    );
+    return { txHash: receipt.hash };
+  }
+
+  /**
+   * Withdraws a pending project transfer (registry v2). Only the owner of the project's current
+   * (source) watcher can call it; allowed while either watcher is suspended and on a
+   * deregistered project. Emits `ProjectTransferCancelled(projectId, fromWatcherId, toWatcherId)`.
+   *
+   * @param projectId - The numeric ID of the project with a pending proposal.
+   * @returns The transaction hash.
+   * @throws {ContractRevertError} `NoPendingProjectTransfer` (also for unknown projects), then
+   *   `UnauthorizedWatcherOwner`.
+   */
+  async cancelProjectTransfer(
+    projectId: number | bigint,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
+    const receipt = await sendTx(
+      (overrides) => this.ctx.registry.cancelProjectTransfer(projectId, overrides),
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -86,10 +160,14 @@ export class ProjectModule {
    * @returns The transaction hash.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async setProjectMetadataURI(projectId: number | bigint, uri: string): Promise<TxResult> {
+  async setProjectMetadataURI(
+    projectId: number | bigint,
+    uri: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.setProjectMetadataURI(projectId, uri, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -127,17 +205,45 @@ export class ProjectModule {
   }
 
   /**
-   * Estimates the gas cost of `transferProject`.
+   * Estimates the gas cost of `proposeProjectTransfer` (registry v2).
    * @param projectId - The project ID to use in the estimate.
-   * @param toWatcherId - The destination watcher ID to use in the estimate.
+   * @param toWatcherId - The target watcher ID to use in the estimate.
    * @returns Estimated gas units as a bigint.
    */
-  async estimateTransferProjectGas(
+  async estimateProposeProjectTransferGas(
     projectId: number | bigint,
     toWatcherId: number | bigint,
   ): Promise<bigint> {
     try {
-      return await this.ctx.registry.transferProject.estimateGas(projectId, toWatcherId);
+      return await this.ctx.registry.proposeProjectTransfer.estimateGas(projectId, toWatcherId);
+    } catch (error) {
+      throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
+    }
+  }
+
+  /**
+   * Estimates the gas cost of `acceptProjectTransfer` (registry v2). Fails with the decoded
+   * revert unless a proposal is pending and the signer owns the target watcher. The accept scans
+   * the source watcher's project list, so its gas grows with that list.
+   */
+  async estimateAcceptProjectTransferGas(
+    projectId: number | bigint,
+    expectedToWatcherId: number | bigint,
+  ): Promise<bigint> {
+    try {
+      return await this.ctx.registry.acceptProjectTransfer.estimateGas(
+        projectId,
+        expectedToWatcherId,
+      );
+    } catch (error) {
+      throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
+    }
+  }
+
+  /** Estimates the gas cost of `cancelProjectTransfer` (registry v2). */
+  async estimateCancelProjectTransferGas(projectId: number | bigint): Promise<bigint> {
+    try {
+      return await this.ctx.registry.cancelProjectTransfer.estimateGas(projectId);
     } catch (error) {
       throw decodeContractError(error, this.ctx.registryInterface, this.ctx.resolverInterface);
     }

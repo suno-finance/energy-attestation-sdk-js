@@ -143,6 +143,37 @@ export interface Project {
   name: string;
 }
 
+/** Registry v2 per-attestation record, see `sdk.read.getAttestationRecord`. */
+export interface AttestationRecord {
+  /** Exclusive end of the attested period (Unix seconds, UTC). `0n` when there is no record. */
+  toTimestamp: bigint;
+  /** Total energy of the attestation in Wh (sum of its readings). `0n` when there is no record. */
+  energyWh: bigint;
+  /** `true` when the registry holds a record (v2 attestation); `false` for unknown or pre-v2 UIDs. */
+  exists: boolean;
+}
+
+/** Registry v2 project lookup, see `sdk.read.getProjectContext`. */
+export interface ProjectContext {
+  registered: boolean;
+  watcherId: bigint;
+  /** 0 = consumer; 1-255 = generator of that energy type. */
+  energyType: number;
+}
+
+/**
+ * Registry v2 pending project transfer, see `sdk.read.getPendingProjectTransfer`.
+ * All zero (`0n`, `0n`, zero address) when no proposal is pending.
+ */
+export interface PendingProjectTransfer {
+  /** Target watcher proposed by `proposeProjectTransfer`. */
+  toWatcherId: bigint;
+  /** Source watcher the proposal was made from. */
+  fromWatcherId: bigint;
+  /** Address that proposed (the source watcher's owner at the time). */
+  proposer: string;
+}
+
 export interface ProjectStats {
   project: Project;
   totalGenerated: bigint;
@@ -165,7 +196,7 @@ export interface SDKContext {
   resolverInterface: Interface;
   signer: AbstractSigner;
   provider: Provider;
-  tx: Required<TxFeeConfig>;
+  tx: ResolvedTxConfig;
   gasStrategy: "eip1559" | "legacy";
 }
 
@@ -178,4 +209,40 @@ export interface TxFeeConfig {
   retryCount?: number;
   /** Delay in ms between retries, doubles on each attempt (default: 1000). */
   retryDelayMs?: number;
+  /**
+   * Called with the transaction hash as soon as the node accepts each transaction, before the
+   * SDK waits for its receipt. Store it so you can look the transaction up if the wait fails.
+   * Called once per broadcast: twice for `overwriteAttestation` (replacement, then revoke) and
+   * once per attempt with `retryCount > 0`. Not awaited; anything it throws (or rejects with) is
+   * ignored, so it cannot break the write. Default: none.
+   */
+  onTransactionSent?: (txHash: string) => void;
+  /**
+   * Maximum time in ms to wait for each receipt. When it elapses the write throws a
+   * `TransactionError` with the transaction's `txHash`; the transaction may still be mined, so
+   * check it before sending again. A receipt timeout is never retried. Must be an integer from
+   * 1 to 2147483647 (2^31 - 1, the `setTimeout` maximum). Default: none (wait without limit).
+   */
+  receiptTimeoutMs?: number;
 }
+
+/**
+ * Per-call overrides for a write method (its last, optional argument). Each field set here
+ * replaces the SDK-level `tx` value of the same name for that call only; a field left
+ * `undefined` keeps the SDK-level value. Same rules as in {@link TxFeeConfig}: the hook is called
+ * once per broadcast and anything it throws is ignored; `receiptTimeoutMs` must be an integer from
+ * 1 to 2147483647 (else the call throws `ConfigurationError` before sending anything) and a
+ * receipt timeout is never retried. Gas estimates (`estimate*Gas`) take no options.
+ */
+export interface WriteOptions {
+  /** Called with each transaction hash of this call (twice for `overwriteAttestation`). */
+  onTransactionSent?: (txHash: string) => void;
+  /** Bound on each receipt wait of this call, in ms. */
+  receiptTimeoutMs?: number;
+}
+
+/** The SDK's resolved write policy: fee and retry fields filled with defaults, hooks optional. */
+export type ResolvedTxConfig = Required<
+  Omit<TxFeeConfig, "onTransactionSent" | "receiptTimeoutMs">
+> &
+  Pick<TxFeeConfig, "onTransactionSent" | "receiptTimeoutMs">;

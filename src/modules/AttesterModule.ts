@@ -1,7 +1,7 @@
 import { isAddress } from "ethers";
-import type { SDKContext, TxResult } from "../types.js";
+import type { SDKContext, WriteOptions, TxResult } from "../types.js";
 import { ConfigurationError, decodeContractError } from "../errors.js";
-import { sendTx } from "../utils/transaction.js";
+import { sendTx, withWriteOptions } from "../utils/transaction.js";
 
 function validateAddress(address: string, label: string): void {
   if (!isAddress(address)) {
@@ -26,11 +26,15 @@ export class AttesterModule {
    * @throws {ConfigurationError} If `attester` is not a valid address.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async addAttester(projectId: number | bigint, attester: string): Promise<TxResult> {
+  async addAttester(
+    projectId: number | bigint,
+    attester: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     validateAddress(attester, "attester");
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.addAttester(projectId, attester, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -43,11 +47,15 @@ export class AttesterModule {
    * @throws {ConfigurationError} If `attester` is not a valid address.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async removeAttester(projectId: number | bigint, attester: string): Promise<TxResult> {
+  async removeAttester(
+    projectId: number | bigint,
+    attester: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     validateAddress(attester, "attester");
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.removeAttester(projectId, attester, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -60,11 +68,15 @@ export class AttesterModule {
    * @throws {ConfigurationError} If any address in `attesters` is invalid.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async addAttesters(projectId: number | bigint, attesters: string[]): Promise<TxResult> {
+  async addAttesters(
+    projectId: number | bigint,
+    attesters: string[],
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     validateAddresses(attesters, "attester");
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.addAttesters(projectId, attesters, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -77,11 +89,15 @@ export class AttesterModule {
    * @throws {ConfigurationError} If any address in `attesters` is invalid.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async removeAttesters(projectId: number | bigint, attesters: string[]): Promise<TxResult> {
+  async removeAttesters(
+    projectId: number | bigint,
+    attesters: string[],
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     validateAddresses(attesters, "attester");
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.removeAttesters(projectId, attesters, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -94,11 +110,15 @@ export class AttesterModule {
    * @throws {ConfigurationError} If `attester` is not a valid address.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async addWatcherAttester(watcherId: number | bigint, attester: string): Promise<TxResult> {
+  async addWatcherAttester(
+    watcherId: number | bigint,
+    attester: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     validateAddress(attester, "attester");
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.addWatcherAttester(watcherId, attester, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }
@@ -111,11 +131,15 @@ export class AttesterModule {
    * @throws {ConfigurationError} If `attester` is not a valid address.
    * @throws {ContractRevertError} If the contract reverts.
    */
-  async removeWatcherAttester(watcherId: number | bigint, attester: string): Promise<TxResult> {
+  async removeWatcherAttester(
+    watcherId: number | bigint,
+    attester: string,
+    options?: WriteOptions,
+  ): Promise<TxResult> {
     validateAddress(attester, "attester");
     const receipt = await sendTx(
       (overrides) => this.ctx.registry.removeWatcherAttester(watcherId, attester, overrides),
-      this.ctx,
+      withWriteOptions(this.ctx, options),
     );
     return { txHash: receipt.hash };
   }

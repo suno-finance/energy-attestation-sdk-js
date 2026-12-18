@@ -5,8 +5,11 @@ import {
   ContractRevertError,
   TransactionError,
   ContractErrorCode,
+  SubgraphSuspensionFieldsMissingError,
   decodeContractError,
 } from "../src/errors.js";
+import { decodeRevertData } from "../src/revertData.js";
+import { Interface } from "ethers";
 import {
   registryInterface,
   resolverInterface,
@@ -71,6 +74,16 @@ describe("Error classes", () => {
     it("is an instance of EnergySDKError", () => {
       expect(new TransactionError("test", null)).toBeInstanceOf(EnergySDKError);
     });
+  });
+});
+
+describe("SubgraphSuspensionFieldsMissingError", () => {
+  it("attaches the cause only when one is given", () => {
+    const cause = new Error("Type `Watcher` has no field `suspended`");
+    expect(new SubgraphSuspensionFieldsMissingError("missing", { cause }).cause).toBe(cause);
+    const bare = new SubgraphSuspensionFieldsMissingError("missing");
+    expect(bare.name).toBe("SubgraphSuspensionFieldsMissingError");
+    expect("cause" in bare).toBe(false);
   });
 });
 
@@ -197,5 +210,127 @@ describe("ContractErrorCode", () => {
     const result = decodeContractError({ data }, registryInterface, resolverInterface);
     const err = result as ContractRevertError;
     expect(err.errorName).toBe(ContractErrorCode.ProjectNotRegistered);
+  });
+});
+
+describe("decodeRevertData (raw revert data, e.g. from a Safe simulation)", () => {
+  it("decodes a registry error with its arguments", () => {
+    const data = registryInterface.encodeErrorResult("WatcherIsSuspended", [7n]);
+    const err = decodeRevertData(data);
+    expect(err).toBeInstanceOf(ContractRevertError);
+    expect(err.errorName).toBe("WatcherIsSuspended");
+    expect(err.errorArgs).toEqual({ watcherId: "7" });
+    expect(err.source).toBe("registry");
+    expect(err.rawData).toBe(data);
+    expect(err.description).toMatch(/suspended/);
+  });
+
+  it("decodes a resolver-only error", () => {
+    const data = resolverInterface.encodeErrorResult("InvalidMethod", []);
+    const err = decodeRevertData(data);
+    expect(err.errorName).toBe("InvalidMethod");
+    expect(err.source).toBe("resolver");
+  });
+
+  it("returns UnknownError for an unknown selector", () => {
+    const err = decodeRevertData("0xdeadbeef");
+    expect(err.errorName).toBe("UnknownError");
+    expect(err.source).toBe("unknown");
+    expect(err.rawData).toBe("0xdeadbeef");
+  });
+
+  it("decodes the standard Error(string) revert reason", () => {
+    const data = new Interface(["error Error(string message)"]).encodeErrorResult("Error", [
+      "ERC20: insufficient allowance",
+    ]);
+    const err = decodeRevertData(data);
+    expect(err.errorName).toBe("Error");
+    expect(err.errorName).toBe(ContractErrorCode.Error);
+    expect(err.errorArgs).toEqual({ message: "ERC20: insufficient allowance" });
+    expect(err.source).toBe("unknown");
+    expect(err.matchedSources).toEqual([]);
+  });
+
+  it("decodes Panic(uint256) with the code as a decimal string", () => {
+    const data = new Interface(["error Panic(uint256 code)"]).encodeErrorResult("Panic", [0x11n]);
+    const err = decodeRevertData(data);
+    expect(err.errorName).toBe(ContractErrorCode.Panic);
+    expect(err.errorArgs).toEqual({ code: "17" });
+  });
+
+  it("reports every ABI that contains the selector; source is the first", () => {
+    const dual = decodeRevertData(
+      registryInterface.encodeErrorResult("ProjectNotRegistered", [3n]),
+    );
+    expect(dual.source).toBe("registry");
+    expect(dual.matchedSources).toEqual(["registry", "resolver"]);
+    const resolverOnly = decodeRevertData(resolverInterface.encodeErrorResult("AccessDenied", []));
+    expect(resolverOnly.source).toBe("resolver");
+    expect(resolverOnly.matchedSources).toEqual(["resolver"]);
+    const registryOnly = decodeRevertData(
+      registryInterface.encodeErrorResult("WatcherIsSuspended", [1n]),
+    );
+    expect(registryOnly.matchedSources).toEqual(["registry"]);
+  });
+
+  it("pins the documented difference from the write path (decodeContractError)", () => {
+    const shared = registryInterface.encodeErrorResult("ProjectNotRegistered", [3n]);
+    const write = decodeContractError({ data: shared }, registryInterface, resolverInterface);
+    const raw = decodeRevertData(shared);
+    if (!(write instanceof ContractRevertError)) throw new Error("expected a ContractRevertError");
+    expect(write.matchedSources).toEqual(["registry"]);
+    expect(raw.matchedSources).toEqual(["registry", "resolver"]);
+
+    const errorData = new Interface(["error Error(string message)"]).encodeErrorResult("Error", [
+      "boom",
+    ]);
+    const writeStd = decodeContractError({ data: errorData }, registryInterface, resolverInterface);
+    expect(writeStd).toBeInstanceOf(ContractRevertError);
+    expect((writeStd as ContractRevertError).errorName).toBe("UnknownError");
+    expect(decodeRevertData(errorData).errorName).toBe("Error");
+  });
+
+  it("keeps non-bigint arguments (addresses) as they are", () => {
+    const owner = "0x0000000000000000000000000000000000000001";
+    const err = decodeRevertData(
+      registryInterface.encodeErrorResult("OwnableUnauthorizedAccount", [owner]),
+    );
+    expect(err.errorArgs).toEqual({ account: owner });
+  });
+
+  it("returns UnknownError when a known selector has truncated arguments", () => {
+    const selector = registryInterface.encodeErrorResult("WatcherIsSuspended", [7n]).slice(0, 10);
+    const err = decodeRevertData(selector);
+    expect(err.errorName).toBe("UnknownError");
+    expect(err.rawData).toBe(selector);
+  });
+
+  it("returns UnknownError when Error(string) / Panic(uint256) bodies are malformed", () => {
+    for (const selector of ["0x08c379a0", "0x4e487b71"]) {
+      const err = decodeRevertData(`${selector}00`);
+      expect(err.errorName).toBe("UnknownError");
+      expect(err.source).toBe("unknown");
+      expect(err.rawData).toBe(`${selector}00`);
+    }
+  });
+
+  it.each(["0x", "", "0x12", "nothex", "0xzzzzzzzz", "0xdeadbeef0", "0xdeadbee"])(
+    "throws TypeError for %j",
+    (bad) => {
+      expect(() => decodeRevertData(bad)).toThrow(TypeError);
+    },
+  );
+});
+
+describe("EAS AccessDenied on a revoke by another wallet", () => {
+  it("decodes as AccessDenied from the resolver ABI (same selector as EAS), not UnknownError", () => {
+    const err = decodeContractError(
+      { data: encodeResolverError("AccessDenied", []) },
+      registryInterface,
+      resolverInterface,
+    );
+    expect(err).toBeInstanceOf(ContractRevertError);
+    expect((err as ContractRevertError).errorName).toBe("AccessDenied");
+    expect((err as ContractRevertError).source).toBe("resolver");
   });
 });

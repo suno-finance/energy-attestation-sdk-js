@@ -50,6 +50,16 @@ export interface SubgraphEnergyType {
 export interface SubgraphWatcher {
   /** watcherId as string */
   id: string;
+  /**
+   * Suspension fields: present ONLY when the call was made with `includeSuspension: true`
+   * (they exist only on subgraph deployments with registry v2 support).
+   * `true` between `WatcherSuspended` and `WatcherUnsuspended`.
+   */
+  suspended?: boolean;
+  /** Reason of the current suspension (`null` when not suspended). Opt-in, see `suspended`. */
+  suspendedReason?: string | null;
+  /** Block timestamp of the current suspension (`null` when not suspended). Opt-in. */
+  suspendedAt?: string | null;
   name: string;
   owner: string;
   registered: boolean;
@@ -110,9 +120,35 @@ export interface SubgraphProject {
   /** Unix timestamp as string */
   createdAt: string;
   createdAtBlock: string;
-  watcher: { id: string; name: string };
+  /**
+   * `suspended` is present only when the call was made with `includeWatcherSuspension: true`
+   * (subgraph deployments with registry v2 support only).
+   */
+  watcher: { id: string; name: string; suspended?: boolean };
   /** null = consumer project */
   energyType: { id: string; name: string } | null;
+}
+
+/**
+ * Pending two-step project transfer of a project, as indexed by a subgraph with registry v2
+ * support (see `EnergyQuery.getPendingProjectTransfer`).
+ */
+export interface SubgraphProjectPendingTransfer {
+  /** projectId as string */
+  id: string;
+  /** The project's current (source) watcher and its owner. */
+  watcher: { id: string; name: string; owner: string };
+  /** Target watcher of the pending `proposeProjectTransfer`; `null` when none is pending. */
+  pendingTransferTo: { id: string; name: string } | null;
+  /** Address that proposed it; `null` when none is pending. */
+  pendingTransferProposer: string | null;
+  /**
+   * `true` when a proposal is pending and its proposer is not the current watcher owner: the
+   * chain rejects the accept with `StaleProjectTransfer`. It does not look at registration: a
+   * pending proposal on a deregistered project is not `stale`, yet its accept reverts with
+   * `ProjectNotRegistered` (check `getProject(id)` → `registered`).
+   */
+  stale: boolean;
 }
 
 export interface SubgraphEnergyAttestation {
@@ -126,10 +162,22 @@ export interface SubgraphEnergyAttestation {
   energyWh: string;
   attester: string;
   metadataURI: string | null;
-  /** Individual readings in watt-hours (each as string) */
+  /**
+   * Individual readings in watt-hours (each as string). Reading `i` starts at
+   * `fromTimestamp + i * (toTimestamp - fromTimestamp) / readings.length`.
+   * Empty on attestations indexed by a subgraph version that did not decode
+   * the readings of a replacement: see `checkProjectIntegrity`.
+   */
   readings: string[];
+  /**
+   * `true` when a later attestation replaced this one. A replaced attestation
+   * stays in the subgraph but its energy is superseded: exclude it from totals
+   * (`getActiveAttestations`, or `replaced: false`).
+   */
   replaced: boolean;
+  /** The attestation that superseded this one (set when `replaced`) */
   replacedBy: { id: string } | null;
+  /** The attestation this one supersedes (set on replacements) */
   replaces: { id: string } | null;
   blockTimestamp: string;
   blockNumber: string;
@@ -138,10 +186,15 @@ export interface SubgraphEnergyAttestation {
   energyType: { id: string; name: string } | null;
 }
 
+/**
+ * Daily energy bucket. Days are **UTC** calendar days (see
+ * `DAILY_SNAPSHOT_TIME_ZONE`), not local days; for a local-day series use
+ * `EnergyQuery.getDailyEnergy` / `aggregateReadingsByDay`.
+ */
 export interface SubgraphDailySnapshot {
   /** Format: "{projectId}-{YYYY-MM-DD}" */
   id: string;
-  /** Date in YYYY-MM-DD format */
+  /** UTC date in YYYY-MM-DD format */
   date: string;
   /** Unix timestamp of day start */
   timestamp: string;
@@ -182,12 +235,50 @@ export interface SubgraphWatcherOwnershipTransfer {
   watcher: { id: string; name: string };
 }
 
+/** One suspension episode of a watcher (subgraph with registry v2 support). */
+export interface SubgraphWatcherSuspensionEpisode {
+  /** Format: "{txHash}-{logIndex}" of the `WatcherSuspended` event */
+  id: string;
+  reason: string;
+  suspendedAt: string;
+  suspendedAtBlock: string;
+  suspendedTxHash: string;
+  /** `null` while the suspension is active */
+  unsuspendedAt: string | null;
+  unsuspendedAtBlock: string | null;
+  unsuspendedTxHash: string | null;
+}
+
+/**
+ * Suspension and pending-ownership state of a watcher, as indexed by a subgraph with
+ * registry v2 support (see `EnergyQuery.getWatcherSuspension`).
+ */
+export interface SubgraphWatcherSuspension {
+  id: string;
+  /** `true` between `WatcherSuspended` and `WatcherUnsuspended`. */
+  suspended: boolean;
+  /** Reason of the current suspension; `null` when not suspended. */
+  suspendedReason: string | null;
+  /** Block timestamp of the current suspension; `null` when not suspended. */
+  suspendedAt: string | null;
+  /** Owner proposed by `transferWatcherOwnership`; `null` when no proposal is open. */
+  pendingOwner: string | null;
+  /** Suspension episodes, oldest first, at most 100 (see `suspensionsTruncated`). */
+  suspensions: SubgraphWatcherSuspensionEpisode[];
+  /** `true` when the watcher has more than 100 episodes and `suspensions` holds only the oldest 100. */
+  suspensionsTruncated: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Query filter types
 // ---------------------------------------------------------------------------
 
 export interface WatcherFilters {
-  /** Max results to return. Default: 100. Max: 1000. */
+  /**
+   * Page size. Default: 100. Max: 999 (the SDK requests `first + 1` rows to compute `hasMore` and
+   * The Graph serves at most 1000 per request); larger values throw `ConfigurationError`. `0` is
+   * allowed by `getWatchers` (empty page); `iterateWatchers` needs at least 1.
+   */
   first?: number;
   /** Results to skip for pagination. Default: 0. */
   skip?: number;
@@ -197,11 +288,28 @@ export interface WatcherFilters {
   registered?: boolean;
   /** Filter by owner address */
   owner?: string;
+  /**
+   * Filter by suspension state (`true` = currently suspended). Needs a subgraph deployment with
+   * registry v2 support; older ones fail with the "predates registry v2" error.
+   */
+  suspended?: boolean;
+  /**
+   * Also select `suspended`, `suspendedReason` and `suspendedAt` on each watcher. Opt-in because
+   * those fields do not exist on older subgraph deployments (the query would fail there with the
+   * "predates registry v2" error). Implied by `suspended`.
+   */
+  includeSuspension?: boolean;
 }
 
 export interface ProjectFilters {
+  /** Page size. Default: 100. Max: 999, at least 1 for `iterateProjects` (see `WatcherFilters.first`). */
   first?: number;
   skip?: number;
+  /**
+   * Also select `watcher.suspended`. Opt-in: the field exists only on subgraph deployments with
+   * registry v2 support (older ones fail with the "predates registry v2" error).
+   */
+  includeWatcherSuspension?: boolean;
   orderBy?: "createdAt" | "totalGeneratedWh" | "totalConsumedWh" | "attestationCount";
   orderDirection?: "asc" | "desc";
   /** Filter by watcher ID */
@@ -217,6 +325,10 @@ export interface ProjectFilters {
 }
 
 export interface AttestationFilters {
+  /**
+   * Page size. Default: 100. Max: 999, at least 1 for `iterateAttestations` and
+   * `iterateActiveAttestations` (see `WatcherFilters.first`).
+   */
   first?: number;
   skip?: number;
   orderBy?: "fromTimestamp" | "blockTimestamp" | "energyWh";
@@ -230,7 +342,11 @@ export interface AttestationFilters {
   projectIds?: string[];
   /** Filter by attester address */
   attester?: string;
-  /** Filter by replacement status. Use false to get only active attestations. */
+  /**
+   * Filter by replacement status. Omitted = both replaced and active, so
+   * summing the result double counts replaced periods. Use `false` (or
+   * `getActiveAttestations`) to get only active attestations.
+   */
   replaced?: boolean;
   /** Minimum fromTimestamp in Unix seconds (as string) */
   fromTimestamp_gte?: string;
@@ -254,17 +370,21 @@ export interface DailySnapshotFilters {
    * snapshots in one query (e.g. protocol-wide charts), usually with a date range.
    */
   projectId?: string;
-  /** Start date in YYYY-MM-DD format (inclusive) */
+  /** Start UTC date in YYYY-MM-DD format (inclusive) */
   dateFrom?: string;
   /** End date in YYYY-MM-DD format (inclusive) */
   dateTo?: string;
-  /** Max results. Default: 365. */
+  /**
+   * Max rows. Default: 365. `getDailySnapshots` sends it as is (max 1000, no `hasMore`: a longer
+   * window is cut); `iterateDailySnapshots` requests `first + 1` (1 to 999).
+   */
   first?: number;
   skip?: number;
   orderDirection?: "asc" | "desc";
 }
 
 export interface AttesterFilters {
+  /** Max rows. Default: 100, max 1000 (sent as is, no `hasMore`). */
   first?: number;
   skip?: number;
   /** Filter by active status */

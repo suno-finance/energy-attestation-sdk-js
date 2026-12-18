@@ -35,6 +35,17 @@ export const ENERGY_REGISTRY_ABI = [
   {
     inputs: [
       {
+        internalType: "bytes32",
+        name: "uid",
+        type: "bytes32",
+      },
+    ],
+    name: "AttestationRecordExists",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
         internalType: "address",
         name: "attester",
         type: "address",
@@ -104,7 +115,29 @@ export const ENERGY_REGISTRY_ABI = [
         type: "uint8",
       },
     ],
+    name: "EnergyTypeAlreadyRegistered",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint8",
+        name: "id",
+        type: "uint8",
+      },
+    ],
     name: "EnergyTypeNotRegistered",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint256",
+        name: "energyWh",
+        type: "uint256",
+      },
+    ],
+    name: "EnergyValueTooLarge",
     type: "error",
   },
   {
@@ -126,6 +159,33 @@ export const ENERGY_REGISTRY_ABI = [
   {
     inputs: [],
     name: "InvalidInitialization",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "fromTimestamp",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
+        name: "toTimestamp",
+        type: "uint64",
+      },
+    ],
+    name: "InvalidPeriod",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+    ],
+    name: "NoPendingProjectTransfer",
     type: "error",
   },
   {
@@ -233,6 +293,27 @@ export const ENERGY_REGISTRY_ABI = [
       },
       {
         internalType: "uint64",
+        name: "expectedToWatcherId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
+        name: "pendingToWatcherId",
+        type: "uint64",
+      },
+    ],
+    name: "ProposalTargetMismatch",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
         name: "expectedFrom",
         type: "uint64",
       },
@@ -253,6 +334,28 @@ export const ENERGY_REGISTRY_ABI = [
       },
     ],
     name: "ReplacementPeriodMismatch",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "bytes32",
+        name: "uid",
+        type: "bytes32",
+      },
+    ],
+    name: "ReplacementUidEqualsOld",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+    ],
+    name: "StaleProjectTransfer",
     type: "error",
   },
   {
@@ -290,6 +393,33 @@ export const ENERGY_REGISTRY_ABI = [
         type: "address",
       },
     ],
+    name: "UnauthorizedPendingEnergyTypeAdmin",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "address",
+        name: "caller",
+        type: "address",
+      },
+      {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+    ],
+    name: "UnauthorizedPendingWatcherOwner",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "address",
+        name: "caller",
+        type: "address",
+      },
+    ],
     name: "UnauthorizedResolver",
     type: "error",
   },
@@ -317,7 +447,39 @@ export const ENERGY_REGISTRY_ABI = [
         type: "uint64",
       },
     ],
+    name: "WatcherIsSuspended",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+    ],
     name: "WatcherNotRegistered",
+    type: "error",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+    ],
+    name: "WatcherNotSuspended",
+    type: "error",
+  },
+  {
+    inputs: [],
+    name: "ZeroAddress",
+    type: "error",
+  },
+  {
+    inputs: [],
+    name: "ZeroAttestationUid",
     type: "error",
   },
   {
@@ -491,30 +653,18 @@ export const ENERGY_REGISTRY_ABI = [
     inputs: [
       {
         indexed: true,
-        internalType: "uint64",
-        name: "projectId",
-        type: "uint64",
-      },
-      {
-        indexed: false,
-        internalType: "uint256",
-        name: "energyWh",
-        type: "uint256",
+        internalType: "address",
+        name: "currentAdmin",
+        type: "address",
       },
       {
         indexed: true,
         internalType: "address",
-        name: "attester",
+        name: "pendingAdmin",
         type: "address",
       },
-      {
-        indexed: false,
-        internalType: "uint8",
-        name: "energyType",
-        type: "uint8",
-      },
     ],
-    name: "EnergyRevoked",
+    name: "EnergyTypeAdminTransferStarted",
     type: "event",
   },
   {
@@ -710,6 +860,62 @@ export const ENERGY_REGISTRY_ABI = [
         type: "uint64",
       },
     ],
+    name: "ProjectTransferCancelled",
+    type: "event",
+  },
+  {
+    anonymous: false,
+    inputs: [
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "fromWatcherId",
+        type: "uint64",
+      },
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "toWatcherId",
+        type: "uint64",
+      },
+      {
+        indexed: false,
+        internalType: "address",
+        name: "proposer",
+        type: "address",
+      },
+    ],
+    name: "ProjectTransferProposed",
+    type: "event",
+  },
+  {
+    anonymous: false,
+    inputs: [
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "fromWatcherId",
+        type: "uint64",
+      },
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "toWatcherId",
+        type: "uint64",
+      },
+    ],
     name: "ProjectTransferred",
     type: "event",
   },
@@ -802,6 +1008,31 @@ export const ENERGY_REGISTRY_ABI = [
       {
         indexed: true,
         internalType: "address",
+        name: "currentOwner",
+        type: "address",
+      },
+      {
+        indexed: true,
+        internalType: "address",
+        name: "pendingOwner",
+        type: "address",
+      },
+    ],
+    name: "WatcherOwnershipTransferStarted",
+    type: "event",
+  },
+  {
+    anonymous: false,
+    inputs: [
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+      {
+        indexed: true,
+        internalType: "address",
         name: "previousOwner",
         type: "address",
       },
@@ -841,6 +1072,38 @@ export const ENERGY_REGISTRY_ABI = [
     type: "event",
   },
   {
+    anonymous: false,
+    inputs: [
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+      {
+        indexed: false,
+        internalType: "string",
+        name: "reason",
+        type: "string",
+      },
+    ],
+    name: "WatcherSuspended",
+    type: "event",
+  },
+  {
+    anonymous: false,
+    inputs: [
+      {
+        indexed: true,
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+    ],
+    name: "WatcherUnsuspended",
+    type: "event",
+  },
+  {
     inputs: [],
     name: "UPGRADE_INTERFACE_VERSION",
     outputs: [
@@ -855,7 +1118,45 @@ export const ENERGY_REGISTRY_ABI = [
   },
   {
     inputs: [],
+    name: "acceptEnergyTypeAdmin",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function",
+  },
+  {
+    inputs: [],
     name: "acceptOwnership",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
+        name: "expectedToWatcherId",
+        type: "uint64",
+      },
+    ],
+    name: "acceptProjectTransfer",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+    ],
+    name: "acceptWatcherOwnership",
     outputs: [],
     stateMutability: "nonpayable",
     type: "function",
@@ -930,6 +1231,19 @@ export const ENERGY_REGISTRY_ABI = [
   {
     inputs: [
       {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+    ],
+    name: "cancelProjectTransfer",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "address",
         name: "resolver",
         type: "address",
@@ -951,6 +1265,30 @@ export const ENERGY_REGISTRY_ABI = [
     name: "deregisterProject",
     outputs: [],
     stateMutability: "nonpayable",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "bytes32",
+        name: "uid",
+        type: "bytes32",
+      },
+    ],
+    name: "getAttestationRecord",
+    outputs: [
+      {
+        internalType: "uint64",
+        name: "toTimestamp",
+        type: "uint64",
+      },
+      {
+        internalType: "uint256",
+        name: "energyWh",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
     type: "function",
   },
   {
@@ -1065,6 +1403,67 @@ export const ENERGY_REGISTRY_ABI = [
     type: "function",
   },
   {
+    inputs: [],
+    name: "getPendingEnergyTypeAdmin",
+    outputs: [
+      {
+        internalType: "address",
+        name: "",
+        type: "address",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+    ],
+    name: "getPendingProjectTransfer",
+    outputs: [
+      {
+        internalType: "uint64",
+        name: "toWatcherId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
+        name: "fromWatcherId",
+        type: "uint64",
+      },
+      {
+        internalType: "address",
+        name: "proposer",
+        type: "address",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+    ],
+    name: "getPendingWatcherOwner",
+    outputs: [
+      {
+        internalType: "address",
+        name: "",
+        type: "address",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
     inputs: [
       {
         internalType: "uint64",
@@ -1100,6 +1499,35 @@ export const ENERGY_REGISTRY_ABI = [
         internalType: "struct EnergyRegistry.Project",
         name: "",
         type: "tuple",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+    ],
+    name: "getProjectContext",
+    outputs: [
+      {
+        internalType: "bool",
+        name: "registered",
+        type: "bool",
+      },
+      {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint8",
+        name: "energyType",
+        type: "uint8",
       },
     ],
     stateMutability: "view",
@@ -1353,6 +1781,25 @@ export const ENERGY_REGISTRY_ABI = [
   {
     inputs: [
       {
+        internalType: "bytes32",
+        name: "uid",
+        type: "bytes32",
+      },
+    ],
+    name: "hasAttestationRecord",
+    outputs: [
+      {
+        internalType: "bool",
+        name: "",
+        type: "bool",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "address",
         name: "initialOwner",
         type: "address",
@@ -1488,6 +1935,25 @@ export const ENERGY_REGISTRY_ABI = [
     type: "function",
   },
   {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+    ],
+    name: "isWatcherSuspended",
+    outputs: [
+      {
+        internalType: "bool",
+        name: "",
+        type: "bool",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
     inputs: [],
     name: "owner",
     outputs: [
@@ -1511,6 +1977,24 @@ export const ENERGY_REGISTRY_ABI = [
       },
     ],
     stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint64",
+        name: "projectId",
+        type: "uint64",
+      },
+      {
+        internalType: "uint64",
+        name: "toWatcherId",
+        type: "uint64",
+      },
+    ],
+    name: "proposeProjectTransfer",
+    outputs: [],
+    stateMutability: "nonpayable",
     type: "function",
   },
   {
@@ -1831,6 +2315,24 @@ export const ENERGY_REGISTRY_ABI = [
   {
     inputs: [
       {
+        internalType: "uint64",
+        name: "watcherId",
+        type: "uint64",
+      },
+      {
+        internalType: "string",
+        name: "reason",
+        type: "string",
+      },
+    ],
+    name: "suspendWatcher",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "address",
         name: "newAdmin",
         type: "address",
@@ -1858,16 +2360,16 @@ export const ENERGY_REGISTRY_ABI = [
     inputs: [
       {
         internalType: "uint64",
-        name: "projectId",
+        name: "watcherId",
         type: "uint64",
       },
       {
-        internalType: "uint64",
-        name: "toWatcherId",
-        type: "uint64",
+        internalType: "address",
+        name: "newOwner",
+        type: "address",
       },
     ],
-    name: "transferProject",
+    name: "transferWatcherOwnership",
     outputs: [],
     stateMutability: "nonpayable",
     type: "function",
@@ -1879,13 +2381,8 @@ export const ENERGY_REGISTRY_ABI = [
         name: "watcherId",
         type: "uint64",
       },
-      {
-        internalType: "address",
-        name: "newOwner",
-        type: "address",
-      },
     ],
-    name: "transferWatcherOwnership",
+    name: "unsuspendWatcher",
     outputs: [],
     stateMutability: "nonpayable",
     type: "function",

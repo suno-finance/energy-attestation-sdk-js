@@ -265,65 +265,113 @@ describe("ProjectModule", () => {
     });
   });
 
-  describe("transferProject", () => {
+  describe("proposeProjectTransfer", () => {
     it("returns txHash as object", async () => {
       const ctx = createMockContext();
-      const receipt = createMockReceipt([], "0xtransfer");
-      const mockTx = createMockTx(receipt);
-      getMock(ctx.registry, "transferProject").mockResolvedValue(mockTx);
+      const mockTx = createMockTx(createMockReceipt([], "0xpropose"));
+      getMock(ctx.registry, "proposeProjectTransfer").mockResolvedValue(mockTx);
 
-      const mod = new ProjectModule(ctx);
-      const result = await mod.transferProject(1, 2);
-      expect(result.txHash).toBe("0xtransfer");
+      const result = await new ProjectModule(ctx).proposeProjectTransfer(1, 2);
+      expect(result.txHash).toBe("0xpropose");
     });
 
     it("passes correct args to contract", async () => {
       const ctx = createMockContext();
-      const receipt = createMockReceipt([]);
-      const mockTx = createMockTx(receipt);
-      getMock(ctx.registry, "transferProject").mockResolvedValue(mockTx);
+      getMock(ctx.registry, "proposeProjectTransfer").mockResolvedValue(
+        createMockTx(createMockReceipt([])),
+      );
 
-      const mod = new ProjectModule(ctx);
-      await mod.transferProject(5n, 10n);
-      expect(getMock(ctx.registry, "transferProject")).toHaveBeenCalledWith(
+      await new ProjectModule(ctx).proposeProjectTransfer(5n, 10n);
+      expect(getMock(ctx.registry, "proposeProjectTransfer")).toHaveBeenCalledWith(
         5n,
         10n,
         expect.anything(),
       );
     });
 
-    it("decodes ProjectNotRegistered revert", async () => {
+    it.each([
+      ["ProjectNotRegistered", [1]],
+      ["UnauthorizedWatcherOwner", ["0x0000000000000000000000000000000000000001", 1]],
+      ["WatcherNotRegistered", [99]],
+      ["WatcherIsSuspended", [2]],
+    ])("decodes %s revert", async (name, args) => {
       const ctx = createMockContext();
-      const data = encodeRegistryError("ProjectNotRegistered", [1]);
-      getMock(ctx.registry, "transferProject").mockRejectedValue({ data });
+      getMock(ctx.registry, "proposeProjectTransfer").mockRejectedValue({
+        data: encodeRegistryError(name, args),
+      });
 
-      const err = await new ProjectModule(ctx).transferProject(1, 2).catch((e) => e);
+      const err = await new ProjectModule(ctx).proposeProjectTransfer(1, 2).catch((e) => e);
       expect(err).toBeInstanceOf(ContractRevertError);
-      expect((err as ContractRevertError).errorName).toBe("ProjectNotRegistered");
+      expect((err as ContractRevertError).errorName).toBe(name);
+    });
+  });
+
+  describe("acceptProjectTransfer", () => {
+    it("passes projectId and expectedToWatcherId and returns txHash", async () => {
+      const ctx = createMockContext();
+      getMock(ctx.registry, "acceptProjectTransfer").mockResolvedValue(
+        createMockTx(createMockReceipt([], "0xaccept")),
+      );
+
+      const result = await new ProjectModule(ctx).acceptProjectTransfer(7n, 3n);
+      expect(result.txHash).toBe("0xaccept");
+      expect(getMock(ctx.registry, "acceptProjectTransfer")).toHaveBeenCalledWith(
+        7n,
+        3n,
+        expect.anything(),
+      );
     });
 
-    it("decodes WatcherNotRegistered revert (destination watcher does not exist)", async () => {
+    it.each([
+      ["NoPendingProjectTransfer", [7]],
+      ["StaleProjectTransfer", [7]],
+      ["WatcherIsSuspended", [3]],
+    ])("decodes %s revert with a description where one exists", async (name, args) => {
       const ctx = createMockContext();
-      const data = encodeRegistryError("WatcherNotRegistered", [99]);
-      getMock(ctx.registry, "transferProject").mockRejectedValue({ data });
+      getMock(ctx.registry, "acceptProjectTransfer").mockRejectedValue({
+        data: encodeRegistryError(name, args),
+      });
 
-      const err = await new ProjectModule(ctx).transferProject(1, 99).catch((e) => e);
+      const err = await new ProjectModule(ctx).acceptProjectTransfer(7, 3).catch((e) => e);
       expect(err).toBeInstanceOf(ContractRevertError);
-      expect((err as ContractRevertError).errorName).toBe("WatcherNotRegistered");
+      expect((err as ContractRevertError).errorName).toBe(name);
+      expect((err as ContractRevertError).errorArgs).toMatchObject(
+        name === "WatcherIsSuspended" ? { watcherId: "3" } : { projectId: "7" },
+      );
+      expect((err as ContractRevertError).description).toBeTypeOf("string");
+    });
+  });
+
+  describe("cancelProjectTransfer", () => {
+    it("passes projectId and returns txHash", async () => {
+      const ctx = createMockContext();
+      getMock(ctx.registry, "cancelProjectTransfer").mockResolvedValue(
+        createMockTx(createMockReceipt([], "0xcancel")),
+      );
+
+      const result = await new ProjectModule(ctx).cancelProjectTransfer(7n);
+      expect(result.txHash).toBe("0xcancel");
+      expect(getMock(ctx.registry, "cancelProjectTransfer")).toHaveBeenCalledWith(
+        7n,
+        expect.anything(),
+      );
     });
 
-    it("decodes UnauthorizedWatcherOwner revert", async () => {
+    it("decodes NoPendingProjectTransfer revert", async () => {
       const ctx = createMockContext();
-      const data = encodeRegistryError("UnauthorizedWatcherOwner", [
-        "0x0000000000000000000000000000000000000001",
-        1,
-      ]);
-      getMock(ctx.registry, "transferProject").mockRejectedValue({ data });
+      getMock(ctx.registry, "cancelProjectTransfer").mockRejectedValue({
+        data: encodeRegistryError("NoPendingProjectTransfer", [7]),
+      });
 
-      const err = await new ProjectModule(ctx).transferProject(1, 2).catch((e) => e);
-      expect(err).toBeInstanceOf(ContractRevertError);
-      expect((err as ContractRevertError).errorName).toBe("UnauthorizedWatcherOwner");
+      const err = await new ProjectModule(ctx).cancelProjectTransfer(7).catch((e) => e);
+      expect((err as ContractRevertError).errorName).toBe("NoPendingProjectTransfer");
     });
+  });
+
+  it("no longer exposes the v1 one-step transferProject", () => {
+    const mod = new ProjectModule(createMockContext()) as unknown as Record<string, unknown>;
+    expect(mod["transferProject"]).toBeUndefined();
+    expect(mod["estimateTransferProjectGas"]).toBeUndefined();
   });
 
   describe("setProjectMetadataURI", () => {
@@ -440,27 +488,37 @@ describe("ProjectModule", () => {
     });
   });
 
-  describe("estimateTransferProjectGas", () => {
-    it("returns estimated gas as bigint", async () => {
+  describe("project transfer gas estimates", () => {
+    it("estimate the three calls with their arguments", async () => {
       const ctx = createMockContext();
-      getMock(ctx.registry, "transferProject").estimateGas.mockResolvedValue(55000n);
+      getMock(ctx.registry, "proposeProjectTransfer").estimateGas.mockResolvedValue(61000n);
+      getMock(ctx.registry, "acceptProjectTransfer").estimateGas.mockResolvedValue(72000n);
+      getMock(ctx.registry, "cancelProjectTransfer").estimateGas.mockResolvedValue(31000n);
+      const mod = new ProjectModule(ctx);
 
-      const gas = await new ProjectModule(ctx).estimateTransferProjectGas(1, 2);
-      expect(gas).toBe(55000n);
+      expect(await mod.estimateProposeProjectTransferGas(1, 2)).toBe(61000n);
+      expect(await mod.estimateAcceptProjectTransferGas(1, 2)).toBe(72000n);
+      expect(await mod.estimateCancelProjectTransferGas(1)).toBe(31000n);
+      expect(getMock(ctx.registry, "proposeProjectTransfer").estimateGas).toHaveBeenCalledWith(
+        1,
+        2,
+      );
+      expect(getMock(ctx.registry, "acceptProjectTransfer").estimateGas).toHaveBeenCalledWith(1, 2);
+      expect(getMock(ctx.registry, "cancelProjectTransfer").estimateGas).toHaveBeenCalledWith(1);
     });
 
-    it("decodes contract revert into ContractRevertError", async () => {
+    it("decodes a revert while estimating the accept", async () => {
       const ctx = createMockContext();
-      getMock(ctx.registry, "transferProject").estimateGas.mockRejectedValue({
-        data: encodeRegistryError("WatcherNotRegistered", [2]),
+      getMock(ctx.registry, "acceptProjectTransfer").estimateGas.mockRejectedValue({
+        data: encodeRegistryError("StaleProjectTransfer", [1]),
       });
 
-      const err = await new ProjectModule(ctx).estimateTransferProjectGas(1, 2).catch((e) => e);
-      expect(err).toBeInstanceOf(ContractRevertError);
-      expect((err as ContractRevertError).errorName).toBe("WatcherNotRegistered");
+      const err = await new ProjectModule(ctx)
+        .estimateAcceptProjectTransferGas(1, 2)
+        .catch((e) => e);
+      expect((err as ContractRevertError).errorName).toBe("StaleProjectTransfer");
     });
   });
-
   describe("estimateSetProjectMetadataURIGas", () => {
     it("returns estimated gas as bigint", async () => {
       const ctx = createMockContext();

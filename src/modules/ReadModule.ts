@@ -5,8 +5,14 @@ import type {
   ProjectStats,
   WatcherStats,
   AttestationData,
+  AttestationRecord,
+  ProjectContext,
+  PendingProjectTransfer,
 } from "../types.js";
 import { decodeAttestationData } from "../encoding.js";
+
+/** Block number, hash or tag (`"latest"`) to read the registry at. */
+export type BlockTag = number | bigint | string;
 
 function toBigInt(value: bigint | number | string): bigint {
   return typeof value === "bigint" ? value : BigInt(value);
@@ -47,18 +53,30 @@ export class ReadModule {
   }
 
   /** Returns the last attested timestamp (chain tip) for a project. */
-  async getProjectLastTimestamp(projectId: number | bigint): Promise<bigint> {
-    return toBigInt(await this.ctx.registry.getProjectLastTimestamp(projectId));
+  async getProjectLastTimestamp(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint> {
+    return toBigInt(
+      await (blockTag === undefined
+        ? this.ctx.registry.getProjectLastTimestamp(projectId)
+        : this.ctx.registry.getProjectLastTimestamp(projectId, { blockTag })),
+    );
   }
 
   /** Returns cumulative generated energy (Wh) for a project. */
-  async getTotalGeneratedEnergy(projectId: number | bigint): Promise<bigint> {
-    return toBigInt(await this.ctx.registry.getTotalGeneratedEnergy(projectId));
+  async getTotalGeneratedEnergy(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint> {
+    return toBigInt(
+      await (blockTag === undefined
+        ? this.ctx.registry.getTotalGeneratedEnergy(projectId)
+        : this.ctx.registry.getTotalGeneratedEnergy(projectId, { blockTag })),
+    );
   }
 
   /** Returns cumulative consumed energy (Wh) for a project. */
-  async getTotalConsumedEnergy(projectId: number | bigint): Promise<bigint> {
-    return toBigInt(await this.ctx.registry.getTotalConsumedEnergy(projectId));
+  async getTotalConsumedEnergy(projectId: number | bigint, blockTag?: BlockTag): Promise<bigint> {
+    return toBigInt(
+      await (blockTag === undefined
+        ? this.ctx.registry.getTotalConsumedEnergy(projectId)
+        : this.ctx.registry.getTotalConsumedEnergy(projectId, { blockTag })),
+    );
   }
 
   /** Returns cumulative generated energy (Wh) across all projects under a watcher. */
@@ -140,7 +158,11 @@ export class ReadModule {
     return toBigInt(await this.ctx.registry.getProjectWatcherId(projectId));
   }
 
-  /** Returns the raw project type value from the registry. */
+  /**
+   * Returns the derived project direction: `0` = generator (energy type != 0), `1` = consumer
+   * (energy type == 0). An unknown project also returns `1`. Use `getProjectEnergyType` for the
+   * energy type id.
+   */
   async getProjectType(projectId: number | bigint): Promise<number> {
     return Number(await this.ctx.registry.getProjectType(projectId));
   }
@@ -180,6 +202,88 @@ export class ReadModule {
   /** Returns the current owner of the EnergyRegistry contract. */
   async getOwner(): Promise<string> {
     return (await this.ctx.registry.owner()) as string;
+  }
+
+  /**
+   * Returns `true` when the registry owner has suspended the watcher (registry v2+).
+   *
+   * While suspended, the watcher cannot record new attestations, register projects or
+   * propose/accept project transfers from or to it; replacements stay allowed; history and totals are untouched.
+   * Against a v1 registry this call reverts (the function does not exist): see the
+   * compatibility matrix in the README.
+   *
+   * @param blockTag - Optional block to read at (number, hash or tag).
+   */
+  async isWatcherSuspended(watcherId: number | bigint, blockTag?: BlockTag): Promise<boolean> {
+    return (await (blockTag === undefined
+      ? this.ctx.registry.isWatcherSuspended(watcherId)
+      : this.ctx.registry.isWatcherSuspended(watcherId, { blockTag }))) as boolean;
+  }
+
+  /**
+   * Returns the address proposed as the new owner of a watcher (step 1 of the two-step
+   * transfer), or the zero address when there is no pending proposal (registry v2+).
+   */
+  async getPendingWatcherOwner(watcherId: number | bigint): Promise<string> {
+    return (await this.ctx.registry.getPendingWatcherOwner(watcherId)) as string;
+  }
+
+  /**
+   * Returns the address proposed as the new energy type admin, or the zero address when
+   * there is no pending proposal (registry v2+).
+   */
+  async getPendingEnergyTypeAdmin(): Promise<string> {
+    return (await this.ctx.registry.getPendingEnergyTypeAdmin()) as string;
+  }
+
+  /**
+   * Returns the pending project transfer of a project (registry v2): the proposed target
+   * watcher, the source watcher the proposal was made from and the proposing address, or
+   * `{ toWatcherId: 0n, fromWatcherId: 0n, proposer: ZeroAddress }` when there is none.
+   * A pending entry can be stale (the project left `fromWatcherId`, or that watcher's owner is no
+   * longer `proposer`): `acceptProjectTransfer` then reverts with `StaleProjectTransfer`.
+   */
+  async getPendingProjectTransfer(projectId: number | bigint): Promise<PendingProjectTransfer> {
+    const result = await this.ctx.registry.getPendingProjectTransfer(projectId);
+    return {
+      toWatcherId: toBigInt(result.toWatcherId as bigint | number | string),
+      fromWatcherId: toBigInt(result.fromWatcherId as bigint | number | string),
+      proposer: result.proposer as string,
+    };
+  }
+
+  /**
+   * Returns the registry's stored record of an attestation (registry v2+): the exclusive end
+   * of its period and its total energy in Wh. `exists` is `false` (and both values zero) for
+   * unknown UIDs and for attestations recorded before the v2 upgrade, which have no record.
+   * Replaced attestations keep their record.
+   */
+  async getAttestationRecord(uid: string): Promise<AttestationRecord> {
+    const result = await this.ctx.registry.getAttestationRecord(uid);
+    const toTimestamp = toBigInt(result.toTimestamp as bigint | number | string);
+    return {
+      toTimestamp,
+      energyWh: toBigInt(result.energyWh as bigint | number | string),
+      exists: toTimestamp !== 0n,
+    };
+  }
+
+  /** Checks whether an attestation has a registry v2 record (see `getAttestationRecord`). */
+  async hasAttestationRecord(uid: string): Promise<boolean> {
+    return (await this.ctx.registry.hasAttestationRecord(uid)) as boolean;
+  }
+
+  /**
+   * Returns a project's registration flag, owning watcher and energy type in one call
+   * (registry v2+). Unknown project IDs return `registered: false` and zeros.
+   */
+  async getProjectContext(projectId: number | bigint): Promise<ProjectContext> {
+    const result = await this.ctx.registry.getProjectContext(projectId);
+    return {
+      registered: result.registered as boolean,
+      watcherId: toBigInt(result.watcherId as bigint | number | string),
+      energyType: Number(result.energyType),
+    };
   }
 
   /** Returns the pending owner of the EnergyRegistry contract (Ownable2Step). */

@@ -12,6 +12,7 @@ import type {
   SignerSDKConfig,
   SDKContext,
   TxFeeConfig,
+  ResolvedTxConfig,
   Network,
 } from "./types.js";
 import { ConfigurationError } from "./errors.js";
@@ -25,6 +26,7 @@ import { AttesterModule } from "./modules/AttesterModule.js";
 import { AttestationModule } from "./modules/AttestationModule.js";
 import { ReadModule } from "./modules/ReadModule.js";
 import { EnergyTypeModule } from "./modules/EnergyTypeModule.js";
+import { validateTxHooks } from "./utils/transaction.js";
 
 interface ResolvedAddresses {
   registryAddress: string;
@@ -32,7 +34,7 @@ interface ResolvedAddresses {
   easAddress: string;
 }
 
-const DEFAULT_TX_POLICY: Required<TxFeeConfig> = {
+const DEFAULT_TX_POLICY: ResolvedTxConfig = {
   // Celo validators often reject low tips from generic wallet defaults.
   minPriorityFeeGwei: 25,
   maxFeeMultiplier: 2,
@@ -92,6 +94,7 @@ function buildContext(
   if (txOverrides?.minPriorityFeeGwei !== undefined && txOverrides.minPriorityFeeGwei < 0) {
     throw new ConfigurationError("tx.minPriorityFeeGwei must be >= 0");
   }
+  validateTxHooks(txOverrides, "tx");
 
   const registryInterface = new Interface(ENERGY_REGISTRY_ABI);
   const resolverInterface = new Interface(ENERGY_ATTESTATION_RESOLVER_ABI);
