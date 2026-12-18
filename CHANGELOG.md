@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.3.0] - Unreleased
+## [1.3.0] - 2026-12-18
 
 First release with **EnergyRegistry v2** support (the registry upgrade behind the unchanged proxy addresses). **1.3.0 is not published yet: the latest version on npm is 1.2.0.** This section lists every change **relative to 1.2.0**, including the work developed before the registry v2 support (see "Also in this release" below).
 
